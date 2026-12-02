@@ -406,6 +406,6 @@ ignore = {
 	"61.",
 }
 
-files["Libs/"] = {
+files["OPie_Sirus/Libs/"] = {
 	ignore = { "211", "213", "221", "581" },
 }
