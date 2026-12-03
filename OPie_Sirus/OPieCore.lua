@@ -1344,7 +1344,7 @@ function EV:PLAYER_LOGIN()
 		greeted = true
 		EV.After(8, function()
 			print(
-				"|cFF00BFFFOPie|r |cFFFF4444»|r Спасибо за использование моей адаптации под Sirus. Другие аддоны в: -> |cff9aedff|Hhttp:https://discord.gg/wRPF8CCpNV|h[Discord]|h|r")
+				"|cFF00BFFFOPie|r |cFFFF4444»|r Спасибо за использование моей адаптации под Sirus. Другие аддоны в: -> |cff9aedff|Hhttp:https://discord.gg/innk|h[Discord]|h|r")
 		end)
 	end
 	return "remove"

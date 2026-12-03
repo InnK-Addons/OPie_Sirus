@@ -187,9 +187,9 @@ do
 		end)
 		return b
 	end
-	makeLink(GFX .. "discord.tga", "https://discord.gg/wRPF8CCpNV", L "Report an Issue")
+	makeLink(GFX .. "discord.tga", "https://discord.gg/innk", L "Report an Issue")
 	makeLink(GFX .. "boosty.tga", "https://boosty.to/accidev", L "Donate")
-	urlBox.url = "https://discord.gg/wRPF8CCpNV"
+	urlBox.url = "https://discord.gg/innk"
 	urlBox:SetText(urlBox.url)
 
 	local svWarning = CreateFrame("Button", nil, navView)
