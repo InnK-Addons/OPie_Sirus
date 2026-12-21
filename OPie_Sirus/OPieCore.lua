@@ -1335,18 +1335,10 @@ function EV:SAVED_VARIABLES_TOO_LARGE(addon)
 		OR_LoadedState = false
 	end
 end
-local greeted
 function EV:PLAYER_LOGIN()
 	OR_LoadedState = OR_LoadedState == 1 and -1 or OR_LoadedState
 	OR_NotifyPVars("LOGIN")
 	OR_NotifyPVars("POST-LOGIN")
-	if not greeted then
-		greeted = true
-		EV.After(8, function()
-			print(
-				"|cFF00BFFFOPie|r |cFFFF4444»|r Спасибо за использование моей адаптации под Sirus. Другие аддоны в: -> |cff9aedff|Hhttp:https://discord.gg/innk|h[Discord]|h|r")
-		end)
-	end
 	return "remove"
 end
 function EV:PLAYER_ENTERING_WORLD(_, isReload)
