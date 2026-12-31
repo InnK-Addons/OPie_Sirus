@@ -603,6 +603,28 @@ do -- Editor UI
 	local eb = XU:Create("TextArea", "ABE_MacroInput")
 	eb:Hide()
 	eb:SetStyle("tooltip")
+	local warning = eb:CreateFontString(nil, "OVERLAY", "GameFontRedSmall")
+	warning:SetPoint("TOPLEFT", eb, "BOTTOMLEFT", 0, -3)
+	warning:Hide()
+	local function updateCommandWarning(self)
+		local owner = self:GetParent()
+		if not owner then return end
+		local cmd, indented = RW:GetUnsupportedSecureCommand(self:GetText())
+		if cmd then
+			local message = indented and L("Remove indentation before %s") or L("Unsupported secure command %s")
+			warning:SetText(message:format(cmd))
+			if warning:IsShown() then return end
+			self:ClearAllPoints()
+			self:SetPoint("TOPLEFT", owner)
+			self:SetPoint("BOTTOMRIGHT", owner, "BOTTOMRIGHT", 0, 18)
+			warning:Show()
+		elseif warning:IsShown() then
+			warning:Hide()
+			self:ClearAllPoints()
+			self:SetAllPoints(owner)
+		end
+	end
+	eb:SetScript("OnTextChanged", updateCommandWarning)
 	eb:SetScript("OnEscapePressed", eb.ClearFocus)
 	eb:SetScript("OnEditFocusLost", function(self)
 		setImpText(self, getImpText(self))
@@ -729,7 +751,9 @@ do -- Editor UI
 		eb:ClearAllPoints()
 		eb:SetAllPoints(owner)
 		eb:SetParent(owner)
+		warning:Hide()
 		setImpText(eb, action[1] == "imptext" and action[2] or "")
+		updateCommandWarning(eb)
 		eb:SetCursorPosition(0)
 		eb:Show()
 	end

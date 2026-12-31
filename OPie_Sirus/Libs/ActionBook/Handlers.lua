@@ -709,7 +709,7 @@ securecall(function() -- battlepet: pet ID, species ID
 		local pid, sid = pet[1], pet[2]
 		local cdLeft, cdLength = toCooldown(GetTime(), GetSpellCooldown(sid))
 		local active = C_PetJournal.GetSummonedPetID() == pid
-		local usable = active or (cdLeft <= 0 and C_PetJournal.PetIsSummonable(pid))
+		local usable = not InCombatLockdown() and (active or cdLeft <= 0 and C_PetJournal.PetIsSummonable(pid))
 		return usable, active and 1 or 0, pet[3], pet[4], 0, cdLeft, cdLength, setTooltip, sid
 	end
 	local function resolvePet(pid, speciesID)
@@ -721,12 +721,17 @@ securecall(function() -- battlepet: pet ID, species ID
 		end
 		if name and sid then return pid, sid, icon, name end
 	end
+	local function summonPet(pid)
+		if not InCombatLockdown() then
+			C_PetJournal.SummonPetByPetID(pid)
+		end
+	end
 	local function createBattlePet(id, speciesID)
 		if petAction[id] then return petAction[id] end
 		local pid, sid, icon, name = resolvePet(id, speciesID)
 		if not pid then return end
 		if not petAction[pid] then
-			petAction[pid] = AB:CreateActionSlot(battlepetHint, {pid, sid, icon, name}, "func", C_PetJournal.SummonPetByPetID, pid)
+			petAction[pid] = AB:CreateActionSlot(battlepetHint, {pid, sid, icon, name}, "func", summonPet, pid)
 		end
 		return petAction[pid]
 	end

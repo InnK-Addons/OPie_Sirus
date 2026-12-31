@@ -142,19 +142,25 @@ end
 
 do -- EscapeCallback
 	local catchers = {}
+	local bindings = CreateFrame("Frame", nil, nil, "SecureHandlerStateTemplate")
+	bindings:SetAttribute("_onstate-combat", [[
+		if newstate == "combat" then self:ClearBindings() end
+	]])
+	local function isActive(c)
+		return c.owner:IsVisible() and (not I.overlay or c.owner == I.overlay or not I.overlay:IsVisible())
+	end
 	local function refresh()
 		if InCombatLockdown() then
 			if T.Core.active then T.Core:AfterCombat("settings-escape", refresh) end
 			return
 		end
-		for i = 1, #catchers do
-			ClearOverrideBindings(catchers[i])
-		end
+		ClearOverrideBindings(bindings)
 		if not T.Core.active then return end
-		for i = 1, #catchers do
+		for i = #catchers, 1, -1 do
 			local c = catchers[i]
-			if c.owner:IsVisible() then
-				SetOverrideBindingClick(c, true, c.key, c:GetName())
+			if isActive(c) then
+				SetOverrideBindingClick(bindings, true, c.key, c:GetName())
+				if c.key == "ESCAPE" then break end
 			end
 		end
 	end
@@ -164,12 +170,17 @@ do -- EscapeCallback
 			T.Core:NextFrame("settings-escape", refresh)
 		end
 	end
+	T.On("PLAYER_REGEN_ENABLED", refreshSoon)
 	T.OnStart(function(m)
+		RegisterStateDriver(bindings, "combat", "[combat] combat; nocombat")
 		refresh()
-		m:OnRelease(refresh)
+		m:OnRelease(function()
+			UnregisterStateDriver(bindings, "combat")
+			ClearOverrideBindings(bindings)
+		end)
 	end)
 	local function ESC_OnClick(self)
-		if GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus() ~= nil then
+		if not T.Core.active or not isActive(self) or (GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()) then
 			return
 		end
 		return self.callback(self.owner, self.key)
@@ -863,6 +874,7 @@ do -- M:ShowFrameOverlay(self, overlayFrame)
 	do
 		container:EnableMouse(true)
 		container:Hide()
+		I.overlay = container
 		M:EscapeCallback(container, function(self)
 			self:Hide()
 		end)

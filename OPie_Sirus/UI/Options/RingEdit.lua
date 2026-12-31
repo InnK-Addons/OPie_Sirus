@@ -743,16 +743,8 @@ do
 		end
 	end)
 
-	TS:EscapeCallback(sliceDetail, "TAB", function(_, key)
-		if sliceDetail.iconSelector:IsShown() then
-			if key == "TAB" then
-				sliceDetail.iconSelector:FocusManualInput()
-			else
-				sliceDetail.iconSelector:Hide()
-			end
-		elseif key == "ESCAPE" then
-			api.selectSlice()
-		end
+	TS:EscapeCallback(sliceDetail, function()
+		api.selectSlice()
 	end)
 	local oy = 37
 	sliceDetail.skipSpecs = XU:Create("DropDown", nil, sliceDetail)
@@ -913,6 +905,13 @@ do
 		isd:SetPoint("TOPLEFT", f, "TOPLEFT", -268, -18)
 		isd:SetManualInputHintText("|cffa0a0a0" .. L "(enter an icon name or path here)")
 		sliceDetail.iconSelector = isd
+		TS:EscapeCallback(isd, "TAB", function(self, key)
+			if key == "TAB" then
+				self:FocusManualInput()
+			else
+				self:Hide()
+			end
+		end)
 		f:SetScript("OnClick", function()
 			isd:SetShown(not isd:IsShown())
 			PlaySound(SOUNDKIT.U_CHAT_SCROLL_BUTTON)
@@ -2646,7 +2645,7 @@ function api.showExternalEditor(which)
 	end
 end
 
-ringDetail:SetScript("OnShow", function()
+ringDetail:HookScript("OnShow", function()
 	local _, _, isDefaultAvailable, isDefaultOverriden = RK:GetRingInfo(currentRingName)
 	ringDetail.restore:SetText(isDefaultAvailable and L "Restore default" or L "Undo changes")
 	ringDetail.restore:SetShown(isDefaultAvailable and isDefaultOverriden)

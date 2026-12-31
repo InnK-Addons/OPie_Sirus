@@ -18,6 +18,13 @@ local namedMacros, namedMacroText, namedMacroTextOwnerPriority, coreNamedMacroTe
 local coreExecCleanup = {}
 local core = CreateFrame("Frame", nil, nil, "SecureHandlerBaseTemplate")
 local coreEnvW, coreEnv = WR.GetRestrictedEnvironment(core)
+local function normalizeCommand(slash)
+	return (coreEnv.commandFlags[slash] or coreEnv.commandAlias[slash]) and slash or strlower(slash)
+end
+local function matchSlashCommand(line)
+	local first, slash = line:match("^%s*()(/%S+)")
+	return slash, first and first > 1
+end
 do
 	local bni = 1
 	for i = 1, 9 do
@@ -190,9 +197,9 @@ do
 					for l in rt:gmatch("[^\r\n]+") do
 						local b1, b2 = l:byte(1, 2)
 						if not (commentLeads[b1] or b2 and commentLeads[b1 * 1e3 + b2]) then
-							local c = noRun and l:match("^/%S+")
-							c = c and c:lower()
-							if not (c and noRun[coreEnv.commandAlias[c] or c]) then
+							local slash, indented = matchSlashCommand(l)
+							local c = noRun and slash and not indented and normalizeCommand(slash)
+							if not (c and noRun[coreEnv.commandAlias[c] or c] or slash and IsSecureCmd(slash)) then
 								box:SetText(l)
 								securecall(ChatEdit_SendText, box, false)
 							end
@@ -443,7 +450,7 @@ core:SetAttribute("RunMacro", [=[-- Rewire:RunMacro
 		for line in macrotext:gmatch("[^\n\r]+") do
 			local meta, head, rest = nil, line:match("^(%S+)%s*(.-)%s*$")
 			if head then
-				head = head:lower()
+				head = (commandFlags[head] or commandAlias[head]) and head or strlower(head)
 				meta = head:match("^#(.*)") or head:sub(1,1) == '-' or head:sub(1,2) == '//' or nil
 			end
 			if meta == nil or metaCommands[meta] then
@@ -582,7 +589,7 @@ core:SetAttribute("RunMacro", [=[-- Rewire:RunMacro
 			nextLine = ""
 		elseif PY and (nextLine or "") ~= "" then
 			local ck, cf = (commandHandler[k] or isMacroExt) and nextLine:match("^\n*(/%S+)")
-			ck = ck and ck:lower()
+			ck = ck and ((commandFlags[ck] or commandAlias[ck]) and ck or strlower(ck))
 			cf = ct ~= 0 and commandFlags[commandAlias[ck] or ck] or ct or 0
 			local canEnq = (cf == 0 or cf % 2^19 >= 2^18) and (PY.chatUnlocked or cf % 2^22 < 2^21 and ck)
 			if canEnq then
@@ -971,7 +978,7 @@ do
 			m = {}
 			for line in macrotext:gmatch("%S[^\n\r]*") do
 				local slash, args = line:match("^(%S+)%s*(.-)%s*$")
-				slash = slash:lower()
+				slash = normalizeCommand(slash)
 				local meta, meta4 = slash:match("^#((.?.?.?.?).*)")
 				if meta4 == "show" and args ~= "" then
 					m[-1], m[0] = "/use", args
@@ -1101,6 +1108,7 @@ do
 		STOPSPELLTARGET = CF_IGNORES_VAL + CF_IGNORES_TARGET,
 		CANCELAURA = CF_IGNORES_TARGET,
 		CANCELFORM = CF_IGNORES_VAL + CF_IGNORES_TARGET,
+		CASTGLYPH = CF_IGNORES_TARGET,
 		EQUIP = CF_IGNORES_TARGET + CF_EFFECT_EQUIP,
 		EQUIP_TO_SLOT = CF_IGNORES_TARGET + CF_EFFECT_EQUIP,
 		CHANGEACTIONBAR = CF_IGNORES_TARGET,
@@ -1120,8 +1128,10 @@ do
 		ASSIST = CF_RESOLVE_UNIT_VAL + CF_TARVAL_ANY + CF_EFFECT_TARGET + CF_EARG_ASSIST_VALUE,
 		FOCUS = CF_RESOLVE_UNIT_VAL + CF_TARVAL_NOT_FOCUS + CF_EFFECT_FOCUS + CF_EARG_SET_VALUE,
 		CLEARFOCUS = CF_IGNORES_VAL + CF_IGNORES_TARGET + CF_EFFECT_FOCUS + CF_EARG_CLEAR,
+		CLEARMAINTANK = CF_IGNORES_VAL + CF_IGNORES_TARGET,
 		MAINTANKON = CF_RESOLVE_UNIT_VAL + CF_TARVAL_ANY, -- defaults to target, though?
 		MAINTANKOFF = CF_RESOLVE_UNIT_VAL + CF_TARVAL_ANY, -- defaults to target, though?
+		CLEARMAINASSIST = CF_IGNORES_VAL + CF_IGNORES_TARGET,
 		MAINASSISTON = CF_RESOLVE_UNIT_VAL + CF_TARVAL_ANY, -- defaults to target, though?
 		MAINASSISTOFF = CF_RESOLVE_UNIT_VAL + CF_TARVAL_ANY, -- defaults to target, though?
 		DUEL = CF_RESOLVE_UNIT_VAL + CF_IGNORES_TARGET,
@@ -1152,6 +1162,7 @@ do
 		USE_TOY = CF_IGNORES_TARGET,
 		LOGOUT = CF_PREAPPLIED_BASE,
 		QUIT = CF_PREAPPLIED_BASE,
+		GUILD_INVITE = CF_PREAPPLIED_BASE,
 		GUILD_UNINVITE = CF_PREAPPLIED_BASE,
 		GUILD_PROMOTE = CF_PREAPPLIED_BASE,
 		GUILD_DEMOTE = CF_PREAPPLIED_BASE,
@@ -1159,6 +1170,8 @@ do
 		GUILD_LEAVE = CF_PREAPPLIED_BASE,
 		GUILD_DISBAND = CF_PREAPPLIED_BASE,
 		PING = CF_PERFECTLY_ORDINARY, -- (quirk'd)
+		PING_SPELL = CF_IGNORES_TARGET,
+		PING_ITEM = CF_IGNORES_TARGET,
 		DISMOUNT = CF_IGNORES_VAL + CF_IGNORES_TARGET + CF_INSECURE,
 		LEAVEVEHICLE = CF_IGNORES_VAL + CF_IGNORES_TARGET + CF_INSECURE,
 		SET_TITLE = CF_IGNORES_TARGET + CF_INSECURE,
@@ -1190,6 +1203,19 @@ do
 		end
 		return IsSecureCmd(_G["SLASH_" .. commandKey .. "1"] or "-?-") and CF_SECURE_BASE or 0
 	end
+	local function isSecureCommand(flags)
+		return flags and flags > 0 and flags % (2 * CF_INSECURE) < CF_INSECURE
+	end
+	function RW:GetUnsupportedSecureCommand(text)
+		for line in text:gmatch("[^\n\r]+") do
+			local slash, indented = matchSlashCommand(line)
+			if slash then
+				local cmd = normalizeCommand(slash)
+				local flags = coreEnv.commandFlags[coreEnv.commandAlias[cmd] or cmd]
+				if (indented or not isSecureCommand(flags)) and IsSecureCmd(slash) then return slash, indented end
+			end
+		end
+	end
 	function importCommands()
 		local known = {USE = true, CAST = true, STOPMACRO = true}
 		local function import(key, secure)
@@ -1203,7 +1229,7 @@ do
 		for k in pairs(type(ChatTypeInfo) == "table" and ChatTypeInfo or hash_ChatTypeInfoList) do import(k) end
 		for k in pairs(SlashCmdList) do import(k) end
 		for k, flags in pairs(keyFlags) do
-			if flags > 0 and flags < CF_INSECURE then import(k, true) end
+			if isSecureCommand(flags) then import(k, true) end
 		end
 	end
 end

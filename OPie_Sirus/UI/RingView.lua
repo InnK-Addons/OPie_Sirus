@@ -767,8 +767,9 @@ mainFrame:SetScript("OnHide", function(self)
 end)
 
 function iapi:Show(_, _, fastOpen)
-	local _, count, offset = PC:GetOpenRing(configCache)
-	local baseSize, scale, radius = configCache.MIReserveSize, max(0.1, configCache.RingScale)
+	local openScale = fastOpen == "inplace-switch" and configCache.RingScale
+	local _, count, offset, noPointer = PC:GetOpenRing(configCache)
+	local baseSize, scale, radius = configCache.MIReserveSize, max(0.1, openScale or configCache.RingScale)
 	radius = calculateRingRadius(count or 3, baseSize, baseSize, configCache.MIMinRadius, 90 - (offset or 0))
 	vis.count, vis.offset, vis.radius = count, offset, radius
 	vis.oldSlice, vis.angle, vis.omState, vis.rotPeriod, vis.oldEA, vis.glowEnd = -1
@@ -776,7 +777,7 @@ function iapi:Show(_, _, fastOpen)
 	centerGlow:SetAlpha(0)
 	GhostIndication:Reset()
 	SwitchIndicatorFactory(configCache.IndicatorFactory)
-	centerPointer:SetShown(configCache.InteractionMode ~= 3)
+	centerPointer:SetShown(not noPointer)
 
 	local astep = count == 0 and 0 or -360 / count
 	for i = 1, count do

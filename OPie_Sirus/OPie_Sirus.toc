@@ -1,6 +1,6 @@
 ﻿## Interface: 50400
 ## Title: |cFF00FF00OPie_Sirus|r
-## Version: 1.44
+## Version: 1.45
 ## X-InnK: 1
 ## X-InnK-Name: OPie
 ## Author: foxlit, Poslevkusie, Accidev

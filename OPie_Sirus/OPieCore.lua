@@ -1092,7 +1092,7 @@ do
 		end
 	end
 end
-function OR_SecCore:NotifyState(state, _ringName, collection, ...)
+function OR_SecCore:NotifyState(state, ringName, collection, ...)
 	if state == "open" then
 		local fastClick, fastOpen, ms = ...
 		OR_ActiveCollectionID, OR_ActiveRingName, OR_ActiveSliceCount, OR_ModifierLockState = collection,
@@ -1107,6 +1107,7 @@ function OR_SecCore:NotifyState(state, _ringName, collection, ...)
 		if MouselookStop then MouselookStop() end
 	elseif state == "switch" then
 		local fastClick, _fastOpen, ms = ...
+		OR_ActiveRingName = ringName or OR_ActiveRingName
 		OR_ActiveCollectionID, OR_ActiveSliceCount, OR_ModifierLockState = collection, #coreEnvW.openCollection, ms
 		markSliceBindings(OR_ActiveSliceCount)
 		if ORI then
@@ -1716,7 +1717,7 @@ function private:GetOpenRing(optTable)
 		end
 	end
 	local ar = coreEnvW.activeRing
-	return OR_ActiveRingName, OR_ActiveSliceCount, ar and ar.ofsDeg or 0
+	return OR_ActiveRingName, OR_ActiveSliceCount, ar and ar.ofsDeg or 0, coreEnvW.AI_NoPointer
 end
 function private:GetOpenRingSlice(id)
 	if type(id) ~= "number" or id % 1 ~= 0 or id < 1 or id > OR_ActiveSliceCount then

@@ -24,7 +24,8 @@ V = C == "ruRU" and { -- 42/44 (95%)
 "Используйте ещё раз, чтобы разрешить изменять этот облик по ситуации.",
 "Используйте ещё раз, чтобы запретить изменять этот облик по ситуации.",
 "Использовать наивысший изученный ранг", "Способности местности",
-"Метки на местности", "Общие способности", "Список способностей"} or
+"Метки на местности", "Общие способности", "Список способностей",
+"Защищённая команда %s не поддерживается", "Уберите отступ перед %s"} or
 				nil
 
 K = V and {"Abilities", "Also use items with the same name", "Appearance locked", "Appearance unlocked", "Battle Pet",
@@ -35,7 +36,8 @@ K = V and {"Abilities", "Also use items with the same name", "Appearance locked"
 					 "Raid World Marker", "Raid markers", "Show a placeholder when unavailable", "Spell", "Toy", "Toys",
 					 "UI panels", "Use again to allow this apperance to be replaced by a Situation.",
 					 "Use again to prevent this apperance from being replaced by a Situation.", "Use the highest known rank",
-					 "Zone Abilities", "Raid world markers", "General abilities", "Spell flyout"}
+					 "Zone Abilities", "Raid world markers", "General abilities", "Spell flyout",
+					 "Unsupported secure command %s", "Remove indentation before %s"}
 
 for i = 1, K and #K or 0 do
 		L[K[i]] = V[i]
