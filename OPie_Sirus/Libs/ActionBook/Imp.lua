@@ -4,11 +4,11 @@ if T.SkipLocalActionBook then
 end
 local _GG = _G
 
-local EV, AB, RW = T.Evie, T.ActionBook:compatible(2, 34), T.ActionBook:compatible("Rewire", 1, 27)
-assert(EV and AB and RW and 1, "Incompatible library bundle")
+local AB, RW = T.ActionBook:compatible(2, 34), T.ActionBook:compatible("Rewire", 1, 27)
+assert(AB and RW and 1, "Incompatible library bundle")
 local IM, L, XU = {}, T.ActionBook.L, T.exUI
 local CA = T.compat
-local C_MountJournal, GetSpellBookItemName, GetSpellBookItemInfo, IsMetaKeyDown = CA.C_MountJournal, CA.GetSpellBookItemName, CA.GetSpellBookItemInfo, CA.IsMetaKeyDown
+local GetSpellBookItemName, GetSpellBookItemInfo, IsMetaKeyDown = CA.GetSpellBookItemName, CA.GetSpellBookItemInfo, CA.IsMetaKeyDown
 
 local function assert(condition, text, level, ...)
 	return condition or error(tostring(text):format(...), 1 + (level or 1))((0)[0])
@@ -175,10 +175,10 @@ do
 		local noEscapes, sn, sr, ar = not CAST_ESCAPE_COMMAND_TYPES[ctype]
 		for id in sidlist:gmatch("%d+") do
 			id = id + 0
-			sn, sr = GetSpellInfo(id), select(2, GetSpellInfo(id))
+			sn, sr = GetSpellInfo(id)
 			ar = sn and select(2, GetSpellInfo(sn))
 			local isCastable = RW:IsSpellCastable(id, noEscapes)
-			if isCastable then
+			if isCastable and sn then
 				if ctype == 3 and sn and sn:match(",") then
 					sn = "spell:" .. id
 				elseif sr and sr ~= "" and tk == "spellr" then
@@ -214,50 +214,56 @@ do
 			[1217235] = 1,
 			[1221694] = 1
 		}
-		local function IsKnownSpell(sid)
-			local sn, sr = GetSpellInfo(sid or 0), select(2, GetSpellInfo(sid or 0))
-			return GetSpellInfo(sn, sr) ~= nil and sid or (RW:GetCastEscapeAction(sn) and sid)
-		end
-		local function findMount(prefSID, mtype, ctype)
-			local wantDragonriding, escapeContext = mtype == 402, ctype == 2 and 0 or 1
-			if prefSID and RW:IsSpellCastable(prefSID, escapeContext) then
-				return prefSID
+		local mountTypes = {}
+		local function mountType(sid)
+			local t = mountTypes[sid]
+			if t then return t end
+			local mid = select(10, C_MountJournal.GetMountFromSpell(sid))
+			if not mid then return end
+			local abilities = C_MountJournal.GetMountAbilitiesInfoByID(mid)
+			for i = 1, #abilities do
+				local v = abilities[i]
+				if v == 10 then
+					t = "dragon"
+				elseif v == 3 or v == 4 then
+					t = "air"
+				elseif v == 1 or v == 2 then
+					t = "ground"
+				end
 			end
-			local idm, myFactionId = C_MountJournal.GetMountIDs(), UnitFactionGroup("player") == "Horde" and 0 or 1
-			local csAvoid, nc, cs = 1, 0
-			local gmi, gmiex = C_MountJournal.GetMountInfoByID, C_MountJournal.GetMountInfoExtraByID
-			for i = 1, #idm do
-				i = idm[i]
-				local _1, sid, _3, active, _5, _6, _7, factionLocked, factionId, hide, have, _12, _isSteadyFlight = gmi(
-					i)
-				if have and not hide and (not factionLocked or factionId == myFactionId) and
-					RW:IsSpellCastable(sid, escapeContext) then
-					local _, _, _, _, t = gmiex(i)
-					local isTypeMatch = t == mtype or (wantDragonriding and t == 424)
-					if sid == prefSID or (active and isTypeMatch and prefSID == nil) then
-						return sid
-					elseif isTypeMatch and not skip[sid] and (csAvoid or not avoid[sid]) then
-						nc = nc + 1
-						if math.random(1, nc) == 1 then
-							cs, csAvoid = sid, avoid[sid]
-						end
+			mountTypes[sid] = t
+			return t
+		end
+		local function findMount(preferred, tag)
+			if preferred and CA.MountIcons[preferred] ~= nil then return preferred end
+			local chosen, count, fallback = nil, 0, true
+			for i = 1, GetNumCompanions("MOUNT") do
+				local _, _, sid, _, active = GetCompanionInfo("MOUNT", i)
+				local kind = sid and mountType(sid)
+				if kind == tag or (kind == "dragon" and tag == "air") then
+					if active and active ~= 0 then return sid end
+					if not skip[sid] and (fallback or not avoid[sid]) then
+						if fallback and not avoid[sid] then count, fallback = 0, false end
+						count = count + 1
+						if math.random(count) == 1 then chosen = sid end
 					end
 				end
 			end
-			return cs
+			return chosen
 		end
 		function replaceMountTag(ctype, tag, prefix)
+			local sid
 			if tag == "ground" then
-				gmSid = gmSid and IsKnownSpell(gmSid) or findMount(gmPref or gmSid, 230, ctype)
-				return replaceSpellID(ctype, tostring(gmSid), prefix)
+				gmSid = findMount(gmPref or gmSid, tag)
+				sid = gmSid
 			elseif tag == "dragon" then
-				drSid = drSid and IsKnownSpell(drSid) or findMount(drPref or drSid, 402, ctype)
-				return replaceSpellID(ctype, tostring(drSid), prefix)
+				drSid = findMount(drPref or drSid, tag)
+				sid = drSid
 			elseif tag == "air" then
-				fmSid = fmSid and IsKnownSpell(fmSid) or findMount(fmPref or fmSid, 248, ctype)
-				return replaceSpellID(ctype, tostring(fmSid), prefix)
+				fmSid = findMount(fmPref or fmSid, tag)
+				sid = fmSid
 			end
-			return nil
+			if sid then return replaceSpellID(ctype, tostring(sid), prefix) end
 		end
 		local function editPreference(orig, new, cached)
 			local v = type(new) == "number" and new or new ~= false and orig or nil
@@ -327,13 +333,9 @@ do
 			return value
 		end)
 		local function addMountSpells()
-			local gmi, idm = C_MountJournal.GetMountInfoByID, C_MountJournal.GetMountIDs()
-			for i = 1, #idm do
-				local _, sid = gmi(idm[i])
-				local sname = GetSpellInfo(sid)
-				if sname then
-					spells[sname:lower()] = sid
-				end
+			for sid in pairs(CA.MountIcons) do
+				local name = GetSpellInfo(sid)
+				if name then spells[name:lower()] = sid end
 			end
 			for k, tok in pairs(abMountTokens) do
 				specialTokens[k:lower()], specialTokens[L(k):lower()] = tok, tok
@@ -371,6 +373,10 @@ do
 				end
 			end
 		end
+		local function addCompanionSpell(_, _, sid, name)
+			local sn = GetSpellInfo(sid) or name
+			if sn then addSpell(sn, sid) end
+		end
 		function prepareQuantizer(skipCacheRefresh)
 			if skipCacheRefresh and next(spells) then
 				return
@@ -384,13 +390,7 @@ do
 				end
 			end
 			addMountSpells()
-			for i = 1, GetNumCompanions("CRITTER") do
-				local _, _, sid = GetCompanionInfo("CRITTER", i)
-				local sn = GetSpellInfo(sid)
-				if sn then
-					addSpell(sn, sid)
-				end
-			end
+			CA.VisitCompanions(addCompanionSpell)
 			for i = GetNumSpellTabs(), 1, -1 do
 				local _, _, ofs, c = GetSpellTabInfo(i)
 				if c and c > 0 then
@@ -718,7 +718,7 @@ do -- Editor UI
 		prefix = skipPrefixSpace and (prefix or "") or (prefix and prefix .. " " or " ")
 		eb:Insert(prefix .. (atext or link:match("|h%[?(.-[^%]])%]?|h") or stripUIEscapes(link)))
 	end
-	hooksecurefunc(_GG, "ChatEdit_InsertLink", insertLinkHook)
+	T.Hook(_GG, "ChatEdit_InsertLink", insertLinkHook)
 
 	function eb:SetAction(owner, action)
 		local op = eb:GetParent()

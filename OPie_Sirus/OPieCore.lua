@@ -1,5 +1,5 @@
 local MAJ, REV, SVREV, ADDON, T, ORI = 4, 141, 122, ...
-local EV, api, private = T.Evie, {
+local api, private = {
 	ActionBook = T.ActionBook
 }, {}
 local OR_Rings, OR_LoadedState, OR_ModifierLockState = {}, 1, nil
@@ -55,7 +55,7 @@ do
 	end
 end
 if T.PKT ~= 1645127413 then
-	return EV.After(1, function()
+	return T.OnStart(function()
 		print("|cffe82020" ..
 				  L "Restart World of Warcraft. If this message continues to appear, delete and re-install OPie.")
 	end)
@@ -93,15 +93,14 @@ local function copy(t, copies, into)
 	return into
 end
 local function getSpecCharIdent(specIdx)
-	local tg = specIdx or C_Talent and C_Talent.GetActiveTalentGroup and T.compat.IsSpecInfoReady() and
-				   C_Talent.GetActiveTalentGroup() or 1
+	local tg = specIdx or T.compat.IsSpecInfoReady() and C_Talent.GetActiveTalentGroup() or 1
 	return (tg == 1 and "%s" or "%s-%d"):format(charId, tg)
 end
 local function getNumSpecs()
-	return math.max(2, GetNumTalentGroups and T.compat.IsSpecInfoReady() and GetNumTalentGroups() or 2)
+	return math.max(2, T.compat.IsSpecInfoReady() and C_Talent.GetNumTalentGroups() or 2)
 end
 local function getProfile(k)
-	k = configRoot.ProfileStorage[k] and k or "default"
+	k = type(configRoot.ProfileStorage[k]) == "table" and k or "default"
 	return k, configRoot.ProfileStorage[k]
 end
 local function getProfileForSpec(specIdx)
@@ -134,12 +133,12 @@ local OR_SecCore = CreateFrame("Button", coreName, UIParent,
 local coreEnvW = WR.GetRestrictedEnvironment(OR_SecCore)
 local OR_OpenProxy = CreateFrame("Button", "ORLOpen", nil, "SecureActionButtonTemplate")
 local SLICE_BIND_PATTERN = "^CLICK " .. coreName:gsub("[-.*+()%[%]?%%]", "%%%0") .. ":slice(%d+)b?$"
-local OR_ActiveRingName, OR_ActiveCollectionID, OR_ActiveSliceCount, activeProfileRE
+local OR_ActiveRingName, OR_ActiveCollectionID, OR_ActiveSliceCount, activeProfileRE = nil, nil, 0
 local sfDelQueue, sfGlobalOptions, sfRingsAll, sfRingsOne, sfBindsAll, sfBindsOne
 OR_SecCore:SetSize(2 ^ 15, 2 ^ 15)
 OR_SecCore:SetFrameStrata("FULLSCREEN_DIALOG")
 OR_SecCore:RegisterForClicks("AnyUp", "AnyDown")
-OR_SecCore:SetAttribute("downbutton", true)
+OR_OpenProxy:RegisterForClicks("AnyUp")
 OR_SecCore:EnableMouseWheel(true)
 OR_SecCore:Hide()
 OR_SecCore:SetFrameRef("AB", AB:seclib())
@@ -154,7 +153,7 @@ do -- + Click dispatcher
 	lowCH:RegisterForClicks("AnyDown", "AnyUp")
 	lowCH:SetAllPoints()
 	lowCH:Hide()
-	OR_SecCore:WrapScript(lowCH, "OnClick", "return owner:RunFor(self, ORL_OnClick, button, down)",
+	OR_SecCore:WrapScript(lowCH, "OnClick", [[if not OPieEnabled then return false end self:SetAttribute("useOnKeyDown", not not down) return owner:RunFor(self, ORL_OnClick, button, down)]],
 		"owner:RunFor(self, ORL_PostClick, message)")
 	OR_RingBindingProxy = CreateFrame("Frame", "ORL_BindProxy", nil, "SecureFrameTemplate")
 	OR_SecCore:SetFrameRef("bindProxy", OR_RingBindingProxy)
@@ -238,6 +237,7 @@ do -- + Click dispatcher
 				return
 			end
 			local x, y = SCREEN:GetMousePosition()
+			if not (x and y) then return end
 			local w, h = SCREEN:GetWidth(), SCREEN:GetHeight()
 			x, y = x*w, y*h
 			for i=1,2 do
@@ -518,6 +518,7 @@ do -- + Click dispatcher
 				return fastClick, true
 			end
 			local x, y = owner:GetMousePosition()
+			if not (x and y) then return end
 			x, y = x - 0.5, y - 0.5
 			local radius, segAngle = (x*x*sizeSq + y*y*sizeSq)^0.5, 360/#openCollection
 			if radius >= 40 then
@@ -728,9 +729,9 @@ do -- + Click dispatcher
 			return self:Run(ORL_OnWheel, winDelta)
 		end
 	]=])
-	OR_SecCore:WrapScript(OR_SecCore, "OnClick", "return self:Run(ORL_OnClick, button, down)",
+	OR_SecCore:WrapScript(OR_SecCore, "OnClick", [[if not OPieEnabled then return false end self:SetAttribute("useOnKeyDown", not not down) return self:Run(ORL_OnClick, button, down)]],
 		"owner:RunFor(self, ORL_PostClick, message)")
-	OR_SecCore:WrapScript(OR_OpenProxy, "OnClick", "return owner:RunFor(self, ORL_OpenClick, button)",
+	OR_SecCore:WrapScript(OR_OpenProxy, "OnClick", [[if not OPieEnabled then return false end self:SetAttribute("useOnKeyDown", not not down) return owner:RunFor(self, ORL_OpenClick, button)]],
 		"owner:RunFor(self, ORL_PostClick, message)")
 	OR_SecCore:WrapScript(closeProxy, "OnClick", "return false, activeRing and owner:Run(ORL_CloseActiveRing)")
 	OR_SecCore:WrapScript(OR_RingBindingProxy, "OnAttributeChanged", [[-- ORL.BindProxy-OnAttributeChanged
@@ -811,15 +812,18 @@ local function OR_GetRingOption(ringName, option, config)
 	end
 	return value, setting, ring, global, default
 end
-local function OR_DeleteRingRE(name, internalId, actionId)
-	coreEnvW.ORL_KnownCollections[actionId] = nil
-	coreEnvW.ORL_RingData[internalId] = nil
-	coreEnvW.ORL_RingDataN[name] = nil
+local function OR_UnbindRing(internalId)
 	local clickProxy = GetFrameHandleFrame(OR_SecCore:GetAttribute("frameref-proxy" .. internalId))
 	if clickProxy then
 		KR:UnregisterBindingDriver(clickProxy, "r" .. internalId)
 		KR:UnregisterBindingDriver(clickProxy, "r" .. internalId .. "b")
 	end
+end
+local function OR_DeleteRingRE(name, internalId, actionId)
+	coreEnvW.ORL_KnownCollections[actionId] = nil
+	coreEnvW.ORL_RingData[internalId] = nil
+	coreEnvW.ORL_RingDataN[name] = nil
+	OR_UnbindRing(internalId)
 end
 local function OR_SyncDeletionQueue()
 	for i = 1, sfDelQueue and #sfDelQueue or 0, 3 do
@@ -844,7 +848,7 @@ do -- Binding management
 		return GetBindingAction(rawBind) ~= "" and ";" or nil
 	end
 	function OR_SyncRingBinding(name, props)
-		if sfDelQueue or InCombatLockdown() then
+		if not T.Core.active or sfDelQueue or InCombatLockdown() then
 			props.reSyncBinding, sfBindsOne = true, true
 			return
 		end
@@ -873,8 +877,7 @@ do -- Binding management
 		if not clickProxy then
 			clickProxy = CreateFrame("Button", "ORL_RProxy" .. id, nil, "SecureActionButtonTemplate")
 			clickProxy:RegisterForClicks("AnyUp", "AnyDown")
-			clickProxy:SetAttribute("downbutton", true)
-			OR_SecCore:WrapScript(clickProxy, "OnClick", "return owner:RunFor(self, ORL_OnClick, button, down)",
+			OR_SecCore:WrapScript(clickProxy, "OnClick", [[if not OPieEnabled then return false end self:SetAttribute("useOnKeyDown", not not down) return owner:RunFor(self, ORL_OnClick, button, down)]],
 				'owner:RunFor(self, ORL_PostClick, message)')
 			OR_SecCore:SetFrameRef("proxy" .. id, clickProxy)
 			local bk, lab = "BINDING_NAME_CLICK " .. clickProxy:GetName() .. ":r" .. id,
@@ -961,7 +964,7 @@ local function OR_SyncRing(name, actionId, newprops)
 		props.opportunisticCA, props.noPersistentCA = not newprops.noOpportunisticCA, newprops.noPersistentCA
 		props.sortScope = type(newprops.sortScope) == "number" and newprops.sortScope or 2
 	end
-	if sfDelQueue or InCombatLockdown() then
+	if not T.Core.active or sfDelQueue or InCombatLockdown() then
 		props.reSync, sfRingsOne = true, true
 	else
 		OR_SyncRingRE(name, props)
@@ -1101,7 +1104,7 @@ function OR_SecCore:NotifyState(state, _ringName, collection, ...)
 		if coreEnvW.AI_NoPointer then
 			return
 		end
-		MouselookStop()
+		if MouselookStop then MouselookStop() end
 	elseif state == "switch" then
 		local fastClick, _fastOpen, ms = ...
 		OR_ActiveCollectionID, OR_ActiveSliceCount, OR_ModifierLockState = collection, #coreEnvW.openCollection, ms
@@ -1159,9 +1162,9 @@ local function OR_PerfomDelayedSync()
 		OR_SecProfilePush()
 	end
 end
-function EV:PLAYER_REGEN_ENABLED()
-	OR_PerfomDelayedSync()
-end
+T.On("PLAYER_REGEN_ENABLED", function()
+	T.Core:AfterCombat("rings", OR_PerfomDelayedSync)
+end)
 local function OR_NotifyOptions()
 	for option, func in pairs(optionValidators) do
 		if func then
@@ -1173,8 +1176,8 @@ local function OR_ThawConfigInstance(profile)
 	local newCI
 	activeProfile, newCI = getProfile(profile)
 	local pc = newCI._pcStore
-	if pc and OR_GetEffectiveGlobalOption("PerCharRotationStore", newCI) then
-		newCI.RotationTokens = pc.RotationTokens
+	if type(pc) == "table" and type(pc.RotationTokens) == "table" and OR_GetEffectiveGlobalOption("PerCharRotationStore", newCI) then
+		newCI.RotationTokens, pc.RotationTokens = pc.RotationTokens, nil
 	end
 	for t in ("RingOptions Bindings Bindings2 RotationTokens"):gmatch("%S+") do
 		if type(newCI[t]) ~= "table" then
@@ -1184,7 +1187,7 @@ local function OR_ThawConfigInstance(profile)
 	for k, v in pairs(PersistentStorageInfo) do
 		if v.perProfile then
 			wipe(v.t)
-			copy(newCI[k], nil, v.t)
+			if type(newCI[k]) == "table" then copy(newCI[k], nil, v.t) end
 		end
 	end
 	configInstance = newCI
@@ -1258,6 +1261,9 @@ local function OR_InitConfigState()
 	for t in ("CharProfiles PersistentStorage ProfileStorage"):gmatch("%S+") do
 		configRoot[t] = type(configRoot[t]) == "table" and copy(configRoot[t]) or {}
 	end
+	for key, profile in pairs(configRoot.ProfileStorage) do
+		if type(key) ~= "string" or type(profile) ~= "table" then configRoot.ProfileStorage[key] = nil end
+	end
 	if type(configRoot.ProfileStorage.default) ~= "table" then
 		configRoot.ProfileStorage.default = {
 			Bindings = {},
@@ -1278,7 +1284,7 @@ local function OR_InitConfigState()
 
 	-- Load variables into relevant tables, unlock core and fire notifications.
 	for k, v in pairs(configRoot.PersistentStorage) do
-		if PersistentStorageInfo[k] and not PersistentStorageInfo[k].perProfile then
+		if type(v) == "table" and PersistentStorageInfo[k] and not PersistentStorageInfo[k].perProfile then
 			copy(v, nil, PersistentStorageInfo[k].t)
 		end
 	end
@@ -1307,9 +1313,10 @@ local function OR_FreezeProfilePerCharSV(v)
 	end
 	return pcStore and next(pcStore) ~= nil and pcStore
 end
-local function OR_SwitchProfile(ident)
+local function OR_SwitchProfile(ident, derive)
 	if ident ~= activeProfile then
 		OR_SaveCurrentProfile()
+		if derive then configRoot.ProfileStorage[ident] = copy(configInstance) end
 	end
 	local prevProfile = activeProfile
 	OR_ThawConfigInstance(ident)
@@ -1318,30 +1325,25 @@ local function OR_SwitchProfile(ident)
 	sfRingsAll, sfGlobalOptions = true, true
 	OR_PerfomDelayedSync()
 	if activeProfile ~= prevProfile then
-		EV("OPIE_PROFILE_SWITCHED", activeProfile, prevProfile)
+		T.Core:Emit("OPie.ProfileChanged", activeProfile, prevProfile)
 	end
 end
-function EV:ADDON_LOADED(addon)
-	if addon == ADDON then
-		ORI, OR_LoadedState = T.OPieUI, OR_LoadedState == 1 and 2 or OR_LoadedState
+function T.LoadProfile()
+	if OR_LoadedState == 1 then
+		ORI, OR_LoadedState = T.OPieUI, 2
 		OR_InitConfigState()
-		sfRingsAll, sfGlobalOptions = true, true
-		OR_PerfomDelayedSync()
-		return "remove"
+	else
+		OR_NotifyOptions()
 	end
+	sfRingsAll, sfGlobalOptions = true, true
+	OR_PerfomDelayedSync()
 end
-function EV:SAVED_VARIABLES_TOO_LARGE(addon)
+T.On("SAVED_VARIABLES_TOO_LARGE", function(_, addon)
 	if addon == ADDON then
 		OR_LoadedState = false
 	end
-end
-function EV:PLAYER_LOGIN()
-	OR_LoadedState = OR_LoadedState == 1 and -1 or OR_LoadedState
-	OR_NotifyPVars("LOGIN")
-	OR_NotifyPVars("POST-LOGIN")
-	return "remove"
-end
-function EV:PLAYER_ENTERING_WORLD(_, isReload)
+end)
+local function onEnterWorld(_, _, isReload)
 	if isReload and type(OPie_SavedDataPC) == "table" and type(OPie_SavedDataPC.FlagState) == "table" then
 		local FM = AB and AB:compatible("FlagMast", 1)
 		if FM then
@@ -1353,25 +1355,44 @@ function EV:PLAYER_ENTERING_WORLD(_, isReload)
 	end
 	return "remove"
 end
-function EV:PLAYER_LOGOUT()
+local started
+function T.StartRings()
+	if not started then
+		OR_NotifyPVars("LOGIN")
+		OR_NotifyPVars("POST-LOGIN")
+		started = true
+		local entered, login, reload
+		if InnKFW and InnKFW.GetWorldEntry then
+			entered, login, reload = InnKFW:GetWorldEntry()
+		end
+		if entered then
+			onEnterWorld(nil, login, reload)
+		else
+			T.On("PLAYER_ENTERING_WORLD", onEnterWorld)
+		end
+	end
+	OR_SecCore:Execute("OPieEnabled = true")
+end
+local function saveSettings(snapshot)
 	if OR_LoadedState ~= 4 then
 		return
 	end
 	local pc, pcp = {}, {}
-	OPie_SavedData = configRoot
-	OR_NotifyPVars("LOGOUT")
-	configRoot.CenterActions = OR_PullQuickActions()
+	OR_NotifyPVars(snapshot and "SNAPSHOT" or "LOGOUT")
 	OR_SecProfilePull()
-	for k, v in pairs(configInstance) do
+	local root = snapshot and copy(configRoot) or configRoot
+	local current = root.ProfileStorage[activeProfile]
+	root.CenterActions = OR_PullQuickActions()
+	for k, v in pairs(current) do
 		if v == defaultConfig[k] then
-			configInstance[k] = nil
+			current[k] = nil
 		end
 	end
 	for k, v in pairs(PersistentStorageInfo) do
-		local store = v.perProfile and configInstance or configRoot.PersistentStorage
-		store[k] = next(v.t) ~= nil and v.t or nil
+		local store = v.perProfile and current or root.PersistentStorage
+		store[k] = next(v.t) ~= nil and (snapshot and copy(v.t) or v.t) or nil
 	end
-	for k, v in pairs(configRoot.ProfileStorage) do
+	for k, v in pairs(root.ProfileStorage) do
 		for t in ("RingOptions Bindings Bindings2 RotationTokens _pcStore"):gmatch("%S+") do
 			if type(v[t]) ~= "table" or next(v[t]) == nil then
 				v[t] = nil
@@ -1379,14 +1400,37 @@ function EV:PLAYER_LOGOUT()
 		end
 		pcp[k], v._pcStore = securecall(OR_FreezeProfilePerCharSV, v) or nil, nil
 	end
+	OPie_SavedData = root
 	pc.ProfileStorage = next(pcp) ~= nil and pcp or nil
 	local FM = AB and AB:compatible("FlagMast", 1)
 	pc.FlagState = FM and FM:GetState() or nil
+	pc.Encounter = T.encounter
 	OPie_SavedDataPC = next(pc) ~= nil and pc or nil
 	pc._GameVersion, pc._StoreVersion = configRoot._GameVersion, configRoot._StoreVersion
 end
+T.On("PLAYER_LOGOUT", function()
+	saveSettings(false)
+end)
+function T.StopRings()
+	if T.CloseSettings then T.CloseSettings() end
+	saveSettings(true)
+end
+function T.ReleaseBindings()
+	OR_SecCore:Execute([[
+		OPieEnabled = false
+		if activeRing then self:Run(ORL_CloseActiveRing) end
+		overProxy:ClearBindings()
+		wipe(bindOverrides)
+	]])
+	OR_SyncDeletionQueue()
+	for i = 1, #OR_Rings do
+		local props = OR_Rings[OR_Rings[i]]
+		OR_UnbindRing(props.internalID)
+		props.currentBindingConditional, props.currentBindingConditional2, props.currentBindingSoft = nil
+	end
+end
 local function syncSpecProfile()
-	if OR_LoadedState ~= 4 then
+	if OR_LoadedState ~= 4 or not T.compat.IsSpecInfoReady() then
 		return
 	end
 	local newProfile = getProfileForSpec()
@@ -1394,12 +1438,13 @@ local function syncSpecProfile()
 		OR_SwitchProfile(newProfile)
 	end
 end
-EV.ACTIVE_TALENT_GROUP_CHANGED = syncSpecProfile
-EV.PLAYER_TALENT_UPDATE_EX = syncSpecProfile
-function EV.UPDATE_BINDINGS()
+T.OnStart(syncSpecProfile)
+T.On("ACTIVE_TALENT_GROUP_CHANGED", syncSpecProfile)
+T.On("PLAYER_TALENT_UPDATE_EX", syncSpecProfile)
+T.On("UPDATE_BINDINGS", function()
 	sfBindsAll = true
 	OR_PerfomDelayedSync()
-end
+end)
 
 local function cmpRingK(a, b)
 	a, b = OR_Rings[a], OR_Rings[b]
@@ -1469,7 +1514,7 @@ function private:RegisterPVar(name, into, notifier, perProfile)
 		perProfile = perProfile == true
 	}
 	if configInstance then
-		if store and store[name] then
+		if store and type(store[name]) == "table" then
 			copy(store[name], nil, into)
 		end
 		OR_NotifyPVars("LOADED", into)
@@ -1587,25 +1632,29 @@ end
 function private:SwitchProfile(ident, inherit)
 	assert(type(ident) == "string" and (inherit == nil or type(inherit) == "boolean" or type(inherit) == "table"),
 		'Syntax: api:SwitchProfile("profile"[, deriveFromCurrent or profileData])', 2)
+	local derive = inherit == true and not configRoot.ProfileStorage[ident]
 	if type(inherit) == "table" then
 		local data = copy(inherit)
-		if data._usedBy then
+		if type(data._usedBy) == "table" then
 			for _, charid in pairs(data._usedBy) do
-				configRoot.CharProfiles[charid] = ident
+				if type(charid) == "string" then configRoot.CharProfiles[charid] = ident end
 			end
-			data._usedBy = nil
 		end
+		data._usedBy = nil
 		configRoot.ProfileStorage[ident] = data
-	elseif not configRoot.ProfileStorage[ident] then
-		configRoot.ProfileStorage[ident] = inherit and copy(configInstance) or {}
+		if activeProfileRE == ident then activeProfileRE = nil end
+	elseif configRoot.ProfileStorage[ident] == configInstance then
+		return
+	elseif not derive and not configRoot.ProfileStorage[ident] then
+		configRoot.ProfileStorage[ident] = {}
 	end
-	OR_SwitchProfile(ident)
+	OR_SwitchProfile(ident, derive)
 	configRoot.CharProfiles[getSpecCharIdent()] = normalizeStoredProfileIdent(activeProfile)
 end
 function private:ExportProfile(ident)
 	assert(type(ident) == "string" or ident == nil, 'Syntax: profileData = api:ExportProfile(["profile"])', 2)
 	assert(ident == nil or configRoot.ProfileStorage[ident], 'Profile %q does not exist.', 2, ident)
-	if ident == nil then
+	if ident == nil or ident == activeProfile then
 		OR_SaveCurrentProfile()
 	end
 	local data = copy(ident == nil and configInstance or configRoot.ProfileStorage[ident])
@@ -1633,7 +1682,8 @@ function private:DeleteProfile(ident)
 			end
 		end
 	end
-	configRoot.ProfileStorage[ident] = nil
+	configRoot.ProfileStorage[ident] = ident == "default" and {} or nil
+	if activeProfileRE == ident then activeProfileRE = nil end
 	if configInstance == oldP then
 		private:SwitchProfile("default")
 	end
@@ -1669,7 +1719,7 @@ function private:GetOpenRing(optTable)
 	return OR_ActiveRingName, OR_ActiveSliceCount, ar and ar.ofsDeg or 0
 end
 function private:GetOpenRingSlice(id)
-	if type(id) ~= "number" or id < 1 or id > OR_ActiveSliceCount then
+	if type(id) ~= "number" or id % 1 ~= 0 or id < 1 or id > OR_ActiveSliceCount then
 		return false
 	end
 	local sbt, act, tok, atype, nestLevel = coreEnvW.activeRing.SliceBinding,
@@ -1678,7 +1728,7 @@ function private:GetOpenRingSlice(id)
 	return act, tok, sbt and sbt[id], sbt and sbt[id + 0.5], nt and #nt or 0, atype, nestLevel and nestLevel > 1
 end
 function private:GetOpenRingSliceAction(id, id2)
-	if id < 1 or id > OR_ActiveSliceCount then
+	if type(id) ~= "number" or id % 1 ~= 0 or id < 1 or id > OR_ActiveSliceCount then
 		return
 	end
 	local s, tok, atype, nestLevel = OR_FindFinalAction(OR_ActiveCollectionID, id,

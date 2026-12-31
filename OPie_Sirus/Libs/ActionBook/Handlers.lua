@@ -3,16 +3,15 @@ if T.SkipLocalActionBook then
 	return
 end
 
-local EV = T.Evie
 local AB = T.ActionBook:compatible(2, 43)
 local RW = T.ActionBook:compatible("Rewire", 1, 27)
 local KR = T.ActionBook:compatible("Kindred", 1, 14)
 local IM = T.ActionBook:compatible("Imp", 1, 0)
-assert(EV and AB and RW and KR and IM and 1, "Incompatible library bundle")
+assert(AB and RW and KR and IM and 1, "Incompatible library bundle")
 local L = T.ActionBook.L
 local CA = T.compat
-local GetSpellBookItemInfo, FindSpellBookSlotBySpellID, DoesSpellExist = CA.GetSpellBookItemInfo, CA.FindSpellBookSlotBySpellID, CA.DoesSpellExist
-local C_PetJournal, C_EquipmentSet, C_ToyBox = CA.C_PetJournal, CA.C_EquipmentSet, CA.C_ToyBox
+local GetSpellBookItemInfo, FindSpellBookSlotBySpellID = CA.GetSpellBookItemInfo, CA.FindSpellBookSlotBySpellID
+local C_EquipmentSet, C_ToyBox = CA.C_EquipmentSet, CA.C_ToyBox
 local spellFeedback, itemHint, toyHint
 local GetSpellSubtext = GetSpellSubtext or function(id)
 	return select(2, GetSpellInfo(id))
@@ -61,11 +60,11 @@ end
 local getCachedItemName, peekCachedItemName
 do
 	local itemNames = {}
-	function EV:ITEM_DATA_LOAD_RESULT(iid, ok)
+	T.On("ITEM_DATA_LOAD_RESULT", function(_, iid, ok)
 		if itemNames[iid] == false and ok then
 			itemNames[iid] = GetItemInfo(iid) or false
 		end
-	end
+	end)
 	function getCachedItemName(ident)
 		local iid = tonumber(ident) or tonumber(type(ident) == "string" and ident:match("item:(%d+)"))
 		if iid then
@@ -178,7 +177,6 @@ securecall(function() -- spell: spell ID + mount spell ID
 		if not sname then
 			return
 		end
-		local origN = n -- capture numeric ID before transform (for slot-based texture fallback)
 		if type(n) == "number" then
 			n = sname
 		end
@@ -210,17 +208,9 @@ securecall(function() -- spell: spell ID + mount spell ID
 			end
 			sbslot = sbslotCache[msid] or nil
 		end
-		local slotTex
-		if not ico and type(origN) == "number" and origN then
-			if not sbslot then
-				if sbslotCache[origN] == nil then
-					sbslotCache[origN] = FindSpellBookSlotBySpellID(origN) or false
-				end
-				slotTex = sbslotCache[origN] and GetSpellTexture(sbslotCache[origN], "spell") or nil
-			end
-		end
+		ico = ico or CA.SpellIcons[msid] or CA.MountIcons[msid] or CA.PetIcons[msid] or CA.SpellIcons[lowered[n]] or CA.PetIcons[lowered[n]]
 		overCount = overCount or count
-		return usable, state, ico or slotTex or GetSpellTexture(n) or gicon, sname, overCount, cdLeft, cdLength,
+		return usable, state, ico or GetSpellTexture(n) or gicon, sname, overCount, cdLeft, cdLength,
 			sbslot and SetSpellBookItem or msid and SetSpellByID, sbslot or msid
 	end
 	function spellFeedback(sname, target, spellId)
@@ -241,63 +231,22 @@ securecall(function() -- spell: spell ID + mount spell ID
 		if type(id) ~= "number" then
 			return
 		end
-		local action
+		local _, _, _, _, _, _, _, collected, pid = C_PetJournal.GetPetInfoBySpellID(id)
+		if collected and pid then
+			return AB:GetActionSlot("battlepet", pid)
+		end
 		local castable, rwCastType = RW:IsSpellCastable(id)
-		if not castable then
-			-- Create an action slot for any non-passive spell with a valid name;
-			-- the button casts by name, and categories only add the player's own spells.
-			local n0 = GetSpellInfo(id)
-			if n0 and not IsPassiveSpell(id) then
-				if not actionMap[n0] then
-					actionMap[n0] = AB:CreateActionSlot(spellHint, id, "attribute", "type", "spell", "spell", n0,
-						"checkselfcast", true, "checkfocuscast", true)
-				end
-				spellMap[lowered[n0]] = id
-				return actionMap[n0]
-			elseif n0 then
-				-- Passive spell = profession opener (Алхимия, Наложение чар и т.д.).
-				-- CastSpellByName находит не тот спелл на Sirus; нужен CastSpell(slot,"spell").
-				local sbslot = FindSpellBookSlotBySpellID(id)
-				if sbslot then
-					local mac = "/run for t=1,GetNumSpellTabs() do local _,_,o,n=GetSpellTabInfo(t) for i=o+1,o+n do if tonumber((GetSpellLink(i,'spell') or ''):match('spell:(%d+)'))==" ..
-									id .. " then return CastSpell(i,'spell') end end end"
-					if not actionMap[n0] then
-						actionMap[n0] = AB:CreateActionSlot(spellHint, id, "attribute", "type", "macro", "macrotext",
-							mac)
-					end
-					spellMap[lowered[n0]] = id
-					return actionMap[n0]
-				end
-			end
-			return
-		end
+		local name = GetSpellInfo(id)
+		if not name or (not castable and IsPassiveSpell(id) and not CA.ProfessionSpells[id]) then return end
 		if rwCastType == "rewire-escape" then
-			return AB:GetActionSlot("macrotext", SLASH_CAST1 .. " " .. GetSpellInfo(id))
-		else
-			local s0, r0 = GetSpellInfo(id), GetSpellSubtext(id)
-			local o, s = pcall(GetSpellInfo, s0, r0)
-			if not (o and s and s0) then
-				if s0 and not IsPassiveSpell(id) then
-					action = s0
-				else
-					return
-				end
-			else
-				local r1 = GetSpellSubtext(s0)
-				action = (flags == 16 and r0 and r1 ~= r0 and FindSpellBookSlotBySpellID(id)) and
-							 (s0 .. "(" .. r0 .. ")") or s0
-			end
+			return AB:GetActionSlot("macrotext", SLASH_CAST1 .. " " .. name)
 		end
-
-		if action then
-			if not actionMap[action] then
-				actionMap[action] = AB:CreateActionSlot(spellHint, id, "attribute", "type", "spell", "spell", action,
-					"checkselfcast", true, "checkfocuscast", true)
-			end
-			if type(action) == "string" and spellMap[lowered[action]] ~= id then
-				spellMap[lowered[action]] = id
-			end
+		local action = (flags == 16 or CA.ProfessionSpells[id] or CA.MountIcons[id] ~= nil) and id or name
+		if not actionMap[action] then
+			actionMap[action] = AB:CreateActionSlot(spellHint, id, "attribute", "type", "spell", "spell", action,
+				"checkselfcast", true, "checkfocuscast", true)
 		end
+		spellMap[lowered[name]] = id
 		return actionMap[action]
 	end
 	local function describeSpell(q, id, _flags)
@@ -312,11 +261,11 @@ securecall(function() -- spell: spell ID + mount spell ID
 		return L "Spell" .. ts, (name2 or name or "?") .. ns, icon2 or icon, nil, SetSpellByExactID, id
 	end
 	AB:RegisterActionType("spell", createSpell, describeSpell, 2, true)
-	function EV.SPELLS_CHANGED()
+	T.On("SPELLS_CHANGED", function()
 		wipe(spellMap)
 		wipe(sbslotCache)
 		AB:NotifyObservers("spell")
-	end
+	end)
 	function AB.HUM:SetSpellIconOverride(id, f)
 		if not ((type(id) == "number" or type(id) == "string") and (f == nil or type(f) == "function")) then
 			return error('SetSpellIconOverride: invalid arguments', 2)
@@ -331,48 +280,61 @@ end)
 securecall(function() -- item: items ID/inventory slot
 	local actionMap, itemIdMap, LAST_EQUIP_SLOT = {}, {}, INVSLOT_LAST_EQUIPPED
 	local countOverrideHandlers = {}
+	local stride, position, duplicate, dirty = 65536, {}, {}, true
 	local function containerTip(self, bagslot)
-		local slot = bagslot % 100
-		self:SetBagItem((bagslot - slot) / 100, slot)
+		self:SetBagItem(math.floor(bagslot / stride), bagslot % stride)
 	end
 	local function playerInventoryTip(self, slot)
 		self:SetInventoryItem("player", slot)
 	end
-	local function GetItemLocation(iid, name, name2)
-		local name2, cb, cs, n = name2 and lowered[name2]
-		for i = 1, LAST_EQUIP_SLOT do
-			if GetInventoryItemID("player", i) == iid then
-				n = GetItemInfo(GetInventoryItemLink("player", i))
-				if n == name or n and name2 and lowered[n] == name2 then
-					return nil, i
-				elseif not cs then
-					cb, cs = nil, i
+	local function indexItems()
+		wipe(position)
+		wipe(duplicate)
+		for bag = 4, 0, -1 do
+			for slot = GetContainerNumSlots(bag) or 0, 1, -1 do
+				local id = GetContainerItemID(bag, slot)
+				if id then
+					local key = bag * stride + slot
+					duplicate[key], position[id] = position[id], key
 				end
 			end
 		end
-		local ns, giid, gil = GetContainerNumSlots, GetContainerItemID, GetContainerItemLink
-		for i = 0, 4 do
-			for j = 1, ns(i) do
-				if iid == giid(i, j) then
-					n = GetItemInfo(gil(i, j))
-					if n == name or n and name2 and lowered[n] == name2 then
-						return i, j
-					elseif not cs then
-						cb, cs = i, j
-					end
-				end
-			end
+		for slot = LAST_EQUIP_SLOT, 1, -1 do
+			local id = GetInventoryItemID("player", slot)
+			if id then duplicate[-slot], position[id] = position[id], -slot end
 		end
-		return cb, cs
+		dirty = false
+	end
+	local function GetItemLocation(iid, name, ident)
+		if dirty then indexItems() end
+		local key = position[iid]
+		if not key then return end
+		if duplicate[key] then
+			local first = key
+			repeat
+				local link
+				if key < 0 then
+					link = GetInventoryItemLink("player", -key)
+				else
+					link = GetContainerItemLink(math.floor(key / stride), key % stride)
+				end
+				local n = link and GetItemInfo(link)
+				if n == name or n and ident and lowered[n] == lowered[ident] then break end
+				key = duplicate[key]
+			until not key
+			key = key or first
+		end
+		if key < 0 then return nil, -key end
+		return math.floor(key / stride), key % stride
 	end
 	function itemHint(ident, _modState, target, purpose, ibag, islot)
-		local name, link, icon, _, bag, slot, tip, tipArg
+		local name, link, icon, _, bag, slot, tip, tipArg, equipped
 		if type(ident) == "number" and ident <= LAST_EQUIP_SLOT then
-			local invid = GetInventoryItemID("player", ident)
-			if invid == nil then
+			equipped = GetInventoryItemID("player", ident)
+			if not equipped then
 				return
 			end
-			bag, slot, name, link = nil, invid, GetItemInfo(GetInventoryItemLink("player", ident) or invid)
+			slot, name, link = ident, GetItemInfo(GetInventoryItemLink("player", ident) or equipped)
 			icon = GetInventoryItemTexture and GetInventoryItemTexture("player", ident) or nil
 			ident = name or ident
 		elseif ident then
@@ -380,7 +342,7 @@ securecall(function() -- item: items ID/inventory slot
 		else
 			return
 		end
-		local iid, cdLeft, cdLength, cdEnabled = (link and tonumber(link:match("item:([x%x]+)"))) or itemIdMap[ident]
+		local iid, cdLeft, cdLength, cdEnabled = equipped or (link and tonumber(link:match("item:([x%x]+)"))) or itemIdMap[ident]
 		if iid then
 			cdLeft, cdLength, cdEnabled = toCooldown(GetTime(), GetItemCooldown(iid))
 		end
@@ -388,13 +350,13 @@ securecall(function() -- item: items ID/inventory slot
 		local canRange = not (InCombatLockdown() and (UnitIsFriend("player", target) or not UnitExists(target))) or nil
 		local inRange, hasRange = canRange and NormalizeInRange[IsItemInRange(ident, target)]
 		inRange, hasRange = inRange ~= 0, inRange ~= nil
-		if ibag and islot then
+		if islot then
 			bag, slot = ibag, islot
-		elseif iid then
+		elseif iid and not equipped then
 			bag, slot = GetItemLocation(iid, name, ident)
 		end
 		if bag and slot then
-			tip, tipArg = containerTip, bag * 100 + slot
+			tip, tipArg = containerTip, bag * stride + slot
 		elseif slot then
 			tip, tipArg = playerInventoryTip, slot
 		elseif iid then
@@ -446,9 +408,13 @@ securecall(function() -- item: items ID/inventory slot
 			callMethod.SetItemByID, tonumber(id)
 	end
 	AB:RegisterActionType("item", createItem, describeItem, 2)
-	function EV.BAG_UPDATE()
+	local function invalidate()
+		dirty = true
 		AB:NotifyObservers("item")
 	end
+	T.OnStart(invalidate)
+	T.On("BAG_UPDATE", invalidate)
+	T.On("PLAYER_EQUIPMENT_CHANGED", invalidate)
 	RW:SetCommandHint(SLASH_EQUIP1, 70, function(_, _, clause, target)
 		if clause and clause ~= "" and (GetItemInfo(clause)) then
 			return true, itemHint(clause, nil, target, "equip")
@@ -545,46 +511,23 @@ securecall(function() -- macrotext
 			return nc == 0 and pri - 5 or pri, ...
 		end
 	end
-	local function canUseViaSCUI(clause)
-		if (tonumber(clause) or 0) > INVSLOT_LAST_EQUIPPED then
-			-- SCUI will pass to UseInventoryItem
-			return false
-		end
-		return true
-	end
-	RW:SetCommandHint("/use", 100, function(_, _, clause, target, _, _, msg)
-		if not clause or clause == "" then
-			return
-		end
-		local isItemReturn, link, bag, slot = false, SecureCmdItemParse(clause)
-		if (bag and slot) or (link and tonumber(link)) then
-			if msg == "castrandom-fallback" or canUseViaSCUI(clause) then
-				isItemReturn = true
-			end
-		end
-		if isItemReturn then
-			return checkCountReturn(90, itemHint(link, nil, target, nil, bag, slot))
-		end
+	local function castHint(_, _, clause, target)
+		if not clause or clause == "" then return end
 		local sid = clause:match("^spell:(%d+)$")
-		if sid or not tonumber(clause, 10) then
-			return checkReturn(true, spellFeedback(sid or clause, target))
-		end
-	end)
-	RW:SetCommandHint("/cast", 100, function(_, _, clause, target, _, _, msg)
-		if not clause or clause == "" then
-			return
-		end
-		local sex = DoesSpellExist(clause) and not tonumber(clause, 10)
-		local sid = not sex and clause:match("^spell:(%d+)$")
-		if sex or sid then
-			return checkReturn(true, spellFeedback(sid or clause, target))
-		else
-			local link, bag, slot = SecureCmdItemParse(clause)
-			if ((bag and slot) or (link and tonumber(link))) and (msg == "castrandom-fallback" or canUseViaSCUI(clause)) then
-				return checkCountReturn(90, itemHint(link, nil, target, nil, bag, slot))
+		if sid then return checkReturn(true, spellFeedback(tonumber(sid), target)) end
+		local item, bag, slot = SecureCmdItemParse(clause)
+		if slot then
+			if item then
+				return checkCountReturn(90, itemHint(item, nil, target, nil, tonumber(bag), tonumber(slot)))
 			end
+		elseif item and C_Item.GetItemInfo(item, true, nil, true) then
+			return checkCountReturn(90, itemHint(item, nil, target))
+		else
+			return checkReturn(true, spellFeedback(clause, target))
 		end
-	end)
+	end
+	RW:SetCommandHint("/use", 100, castHint)
+	RW:SetCommandHint("/cast", 100, castHint)
 	RW:SetCommandHint(SLASH_CASTSEQUENCE1, 100, function(_, _, clause, target)
 		if not clause or clause == "" then
 			return
@@ -676,7 +619,7 @@ securecall(function() -- macrotext
 				if nextN and nextN > 20 and (GetItemInfo(nextN)) then
 					v = "item:" .. v
 				end
-				return RW:GetCommandAction("/use", v, vt or target, nil, "castrandom-fallback")
+				return RW:GetCommandAction("/use", v, vt or target)
 			end
 		end
 		local function hintQuickSequence(_slash, _unparsed, clause, target)
@@ -707,7 +650,7 @@ securecall(function() -- macro: name
 		return idx and idx > 0 and idx or nil
 	end
 	do
-		local wmSynced, owner = true, RW:RegisterNamedMacroTextOwner("ab-macro-wrapper", 10)
+		local owner = RW:RegisterNamedMacroTextOwner("ab-macro-wrapper", 10)
 		local function syncWMacros()
 			local notify, numGlobal, numChar = false, GetNumMacros()
 			for k in pairs(sm) do
@@ -715,7 +658,7 @@ securecall(function() -- macro: name
 					notify, sm[k] = RW:SetNamedMacroText(k, nil, owner, true) or notify, nil
 				end
 			end
-			local ofs = MAX_ACCOUNT_MACROS - numGlobal
+			local ofs = (MAX_ACCOUNT_MACROS or 120) - numGlobal
 			for i = 1, numGlobal + numChar do
 				local k, _, text = GetMacroInfo((i > numGlobal and ofs or 0) + i)
 				if k and text ~= sm[k] then
@@ -726,16 +669,11 @@ securecall(function() -- macro: name
 			if notify then
 				AB:NotifyObservers("macro")
 			end
-			wmSynced = true
-			return "remove"
 		end
-		function EV.UPDATE_MACROS()
-			if not InCombatLockdown() then
-				syncWMacros()
-			elseif wmSynced then
-				EV.PLAYER_REGEN_ENABLED, wmSynced = syncWMacros, nil
-			end
-		end
+		T.OnStart(syncWMacros)
+		T.On("UPDATE_MACROS", function()
+			T.Core:AfterCombat("macros", syncWMacros)
+		end)
 	end
 	RW:SetMetaHintFilter("abmacrowrap", "macroFallback", false, function(_meta, v)
 		if sm[v] then
@@ -766,51 +704,36 @@ securecall(function() -- macro: name
 end)
 securecall(function() -- battlepet: pet ID, species ID
 	local petAction = {}
-	local BPET_ATYPE_NAME, SummonCompanion = COMPANIONS
-	local SetBattlePetByID = callMethod.SetCompanionPet
-	function SummonCompanion(guid)
-		if C_PetJournal.IsCurrentlySummoned(guid) then
-			C_PetJournal.DismissSummonedPet(guid)
-		else
-			DoEmote("STAND")
-			C_PetJournal.SummonPetByGUID(guid)
-		end
+	local setTooltip = callMethod.SetSpellByID
+	local function battlepetHint(pet)
+		local pid, sid = pet[1], pet[2]
+		local cdLeft, cdLength = toCooldown(GetTime(), GetSpellCooldown(sid))
+		local active = C_PetJournal.GetSummonedPetID() == pid
+		local usable = active or (cdLeft <= 0 and C_PetJournal.PetIsSummonable(pid))
+		return usable, active and 1 or 0, pet[3], pet[4], 0, cdLeft, cdLength, setTooltip, sid
 	end
-	local function battlepetHint(pid)
-		local n, _, tex = C_PetJournal.GetPetInfoByPetID(pid)
-		local cdLeft, cdLength, cdEnabled = toCooldown(GetTime(), C_PetJournal.GetPetCooldownByGUID(pid))
-		local state = (C_PetJournal.IsCurrentlySummoned(pid) and 1 or 0) + (cdEnabled == 0 and 2048 or 0)
-		return n and cdLeft == 0 and C_PetJournal.PetIsSummonable(pid), state, tex, n or "", 0, cdLeft,
-			cdLength, SetBattlePetByID, pid
+	local function resolvePet(pid, speciesID)
+		if type(pid) == "number" then pid = string.format("%.0f", pid) end
+		local name, sid, icon = C_PetJournal.GetPetInfoByPetID(pid)
+		if not name and type(speciesID) == "number" then
+			pid = C_PetJournal.GetCollectionPetIDBySpeciesID(speciesID)
+			name, sid, icon = C_PetJournal.GetPetInfoByPetID(pid)
+		end
+		if name and sid then return pid, sid, icon, name end
 	end
-	local GetBattlePetInfo
-	do -- (petID)
-		local function checkInfoReturn(pid, ok, ...)
-			if ok and ... then
-				return pid, ...
-			end
+	local function createBattlePet(id, speciesID)
+		if petAction[id] then return petAction[id] end
+		local pid, sid, icon, name = resolvePet(id, speciesID)
+		if not pid then return end
+		if not petAction[pid] then
+			petAction[pid] = AB:CreateActionSlot(battlepetHint, {pid, sid, icon, name}, "func", C_PetJournal.SummonPetByPetID, pid)
 		end
-		function GetBattlePetInfo(pid)
-			return checkInfoReturn(pid, pcall(C_PetJournal.GetPetInfoByPetID, pid))
-		end
+		return petAction[pid]
 	end
-	local function createBattlePet(pid)
-		local rpid = GetBattlePetInfo(pid)
-		if not rpid then
-			return
-		end
-		local pk = rpid:upper()
-		if not petAction[pk] then
-			petAction[pk] = AB:CreateActionSlot(battlepetHint, rpid, "func", SummonCompanion, rpid)
-		end
-		return petAction[pk]
-	end
-	local function describeBattlePet(pid)
-		local rpid, n, _, tex = GetBattlePetInfo(pid)
-		if not rpid then
-			return BPET_ATYPE_NAME, "?"
-		end
-		return BPET_ATYPE_NAME, n or ("#" .. tostring(rpid)), tex, nil, SetBattlePetByID, rpid
+	local function describeBattlePet(id, speciesID)
+		local pid, sid, icon, name = resolvePet(id, speciesID)
+		if not pid then return COMPANIONS, "?" end
+		return COMPANIONS, name, icon, nil, setTooltip, sid
 	end
 	AB:RegisterActionType("battlepet", createBattlePet, describeBattlePet, 2)
 end)
@@ -838,9 +761,9 @@ securecall(function() -- equipmentset: equipment sets by name
 			return true, ...
 		end
 	end
-	function EV.EQUIPMENT_SETS_CHANGED()
+	T.On("EQUIPMENT_SETS_CHANGED", function()
 		AB:NotifyObservers("equipmentset")
-	end
+	end)
 	local function equipSetActionSpec(name)
 		return "macrotext", SLASH_EQUIP_SET1 .. " " .. name
 	end
@@ -870,8 +793,7 @@ end)
 securecall(function() -- raidmark
 	local map, waitingToClearSelf = {}
 	local function CanChangeRaidTargets(unit)
-		-- UnitIsGroupAssistant is Cata+; WotLK uses UnitIsRaidOfficer
-		local isAssist = UnitIsRaidOfficer and UnitIsRaidOfficer("player") or false
+		local isAssist = UnitIsGroupAssistant("player")
 		return not not ((not IsInRaid() or UnitIsGroupLeader("player") or isAssist) and
 				   not (unit and UnitIsPlayer(unit) and UnitIsEnemy("player", unit)))
 	end
@@ -905,7 +827,8 @@ securecall(function() -- raidmark
 			SetRaidTarget("player", i == pt and 1 or i == 1 and pt or i)
 		end
 		if not (pt or waitingToClearSelf) and IsInGroup() then
-			waitingToClearSelf, EV.RAID_TARGET_UPDATE = 1, FinishClearRaidTargets
+			waitingToClearSelf = 1
+			T.On("RAID_TARGET_UPDATE", FinishClearRaidTargets)
 		end
 	end)
 	for i = 1, 8 do
@@ -930,10 +853,7 @@ securecall(function() -- worldmark
 	local CMD_PLACE = SLASH_WORLD_MARKER4 or SLASH_WORLD_MARKER2 or "/worldmarker"
 	local CMD_CLEAR = SLASH_CLEAR_WORLD_MARKER4 or SLASH_CLEAR_WORLD_MARKER2 or "/clearworldmarker"
 	local function CanPlaceWorldMarkers()
-		if (IsRaidLeader() or IsRaidOfficer()) and GetNumRaidMembers() > 0 then
-			return true
-		end
-		return not not (IsPartyLeader() and GetNumPartyMembers() > 0)
+		return IsInGroup() and (UnitIsGroupLeader("player") or IsInRaid() and UnitIsGroupAssistant("player"))
 	end
 	local function markerInfo(i)
 		local mi = ORDER[i]
@@ -996,38 +916,22 @@ securecall(function() -- action
 	AB:RegisterActionType("action", createAction, describeAction, 2)
 end)
 securecall(function() -- petspell: spell ID
-	local actionInfo = {
-		stay = {"Interface\\Icons\\Spell_Nature_TimeStop", "PET_ACTION_WAIT"},
-		follow = {"Interface\\Icons\\Ability_Tracking", "PET_ACTION_FOLLOW"},
-		attack = {"Interface\\Icons\\Ability_GhoulFrenzy", "PET_ACTION_ATTACK"},
-		defend = {"Interface\\Icons\\Ability_Defend", "PET_MODE_DEFENSIVE"},
-		assist = {"Interface/Icons/Ability_Racial_BloodRage", "PET_MODE_AGGRESSIVE"},
-		passive = {"Interface\\Icons\\Ability_Seal", "PET_MODE_PASSIVE"},
-		dismiss = {CLASS == "WARLOCK" and "Interface\\Icons\\spell_shadow_sacrificialshield" or
-			"Interface\\Icons\\spell_nature_spiritwolf"}
-	}
-	local actionID = {}
-	local petTip = function(self, slot)
-		return self:SetPetAction(slot)
+	CA.PetCommands, CA.PetBook, CA.PetBar = {}, {}, {}
+	local actionID, actionInfo = {}, {}
+	local function petBookTip(self, slot)
+		return self:SetSpellBookItem(slot, "pet")
 	end
-	local petCommandFeedback = function(info)
-		local ico, name, slot = info[1], info[2], info[3]
-		local sname, _subtext, _texture, _isToken, isActive = GetPetActionInfo(slot or 0)
-		if sname ~= name then
-			info[3], slot = nil
-			for i = 1, 10 do
-				sname, _subtext, _texture, _isToken, isActive = GetPetActionInfo(i)
-				if sname == name then
-					info[3], slot = i, i
-					break
-				end
+	local function petCommandFeedback(info)
+		local icon, token = info[1], info[2]
+		local name, slot = _G[token], CA.PetBar[token]
+		if slot then
+			local current, _, _, _, active = GetPetActionInfo(slot)
+			if current == token then
+				return not not UnitExists("pet"), active and 1 or 0, icon, name, 0, 0, 0, callMethod.SetPetAction, slot
 			end
 		end
-		local flags = slot and (isActive and 1 or 0) or 0
-		-- Behavior tokens (attack/stay/follow etc.) don't need range check;
-		-- usable as long as pet exists.
-		return not not slot and not not UnitExists("pet"), flags, ico, _G[name] or name, 0, 0, 0,
-			slot and petTip or nil, slot
+		local book = CA.PetBook[name]
+		return not not (book and UnitExists("pet")), 0, icon, name, 0, 0, 0, book and petBookTip, book
 	end
 	local function petHint(sid)
 		local info = actionInfo[sid]
@@ -1035,7 +939,7 @@ securecall(function() -- petspell: spell ID
 			if CLASS == "HUNTER" and PetCanBeAbandoned() then
 				return spellFeedback(2641, nil, 2641)
 			end
-			return HasFullControl() and UnitExists("pet") and PetCanBeDismissed(), 0, info[1], PET_ACTION_DISMISS
+			return HasFullControl() and UnitExists("pet") and PetCanBeDismissed(), 0, PET_DISMISS_TEXTURE, PET_ACTION_DISMISS
 		elseif info then
 			return petCommandFeedback(info)
 		elseif sid then
@@ -1073,21 +977,26 @@ securecall(function() -- petspell: spell ID
 				return check(petHint(aid))
 			end
 		end
-		local function addPetCommand(cmd, key)
+		local function addPetCommand(cmd, key, icon, token)
+			if type(cmd) ~= "string" or not icon or not _G[token] then return end
+			actionInfo[key] = {icon, token}
 			actionID[key] = AB:CreateActionSlot(petHint, key, "conditional", cnd, "macrotext", cmd)
+			CA.PetCommands[#CA.PetCommands + 1] = key
 			RW:SetCommandHint(cmd, 75, petmacroHint)
 			macroMap[cmd:lower()] = key
 		end
-		addPetCommand(SLASH_PET_STAY1, "stay")
-		addPetCommand(SLASH_PET_FOLLOW1, "follow")
-		addPetCommand(SLASH_PET_ATTACK1, "attack")
-		addPetCommand(SLASH_PET_DEFENSIVE1, "defend")
-		addPetCommand(SLASH_PET_PASSIVE1, "passive")
+		addPetCommand(SLASH_PET_ATTACK1, "attack", PET_ATTACK_TEXTURE, "PET_ACTION_ATTACK")
+		addPetCommand(SLASH_PET_STAY1, "stay", PET_WAIT_TEXTURE, "PET_ACTION_WAIT")
+		addPetCommand(SLASH_PET_FOLLOW1, "follow", PET_FOLLOW_TEXTURE, "PET_ACTION_FOLLOW")
+		addPetCommand(SLASH_PET_MOVE_TO1, "move", PET_MOVE_TO_TEXTURE, "PET_ACTION_MOVE_TO")
+		addPetCommand(SLASH_PET_AGGRESSIVE1, "assist", PET_AGGRESSIVE_TEXTURE, "PET_MODE_AGGRESSIVE")
+		addPetCommand(SLASH_PET_ASSIST1, "support", PET_ASSIST_TEXTURE, "PET_MODE_ASSIST")
+		addPetCommand(SLASH_PET_DEFENSIVE1, "defend", PET_DEFENSIVE_TEXTURE, "PET_MODE_DEFENSIVE")
+		addPetCommand(SLASH_PET_PASSIVE1, "passive", PET_PASSIVE_TEXTURE, "PET_MODE_PASSIVE")
 		if type(SLASH_PET_DISMISS1) == "string" then
 			actionID.dismiss = AB:CreateActionSlot(petHint, "dismiss", "conditional", cnd, "macrotext",
 				SLASH_PET_DISMISS1)
 		end
-		addPetCommand(SLASH_PET_AGGRESSIVE1, "assist")
 	end
 end)
 securecall(function() -- toy: item ID, flags[FORCE_SHOW]
@@ -1163,7 +1072,7 @@ securecall(function() -- toy: item ID, flags[FORCE_SHOW]
 		usable = name and cdLeft == 0 and inRange and usable or false
 		return usable, state, icon, name, 0, cdLeft, cdLength, callMethod.SetItemByID, iid
 	end
-	function EV:ITEM_DATA_LOAD_RESULT(iid, ok)
+	T.On("ITEM_DATA_LOAD_RESULT", function(_, iid, ok)
 		if not (ok and uq[iid]) then
 			return
 		end
@@ -1174,7 +1083,7 @@ securecall(function() -- toy: item ID, flags[FORCE_SHOW]
 			whinedAboutGIIR = true
 			error("Curse your sudden but inevitable betrayal [" .. iid .. "]")
 		end
-	end
+	end)
 	local function wrapCondition(cnd, ...)
 		if (cnd or 1) == 1 then
 			return ...
@@ -1236,7 +1145,7 @@ securecall(function() -- disenchant: iid
 		local wn = newWidgetName("AB:I!")
 		local w = CreateFrame("Button", wn, nil, "SecureActionButtonTemplate")
 		w:Hide()
-		SecureHandlerWrapScript(w, "OnClick", w, [[return nil, 'post']], [[self:SetAttribute("target-item", nil)]])
+		SecureHandlerWrapScript(w, "OnClick", w, [[self:SetAttribute("useOnKeyDown", not not down) return nil, 'post']], [[self:SetAttribute("target-item", nil)]])
 		local er = {
 			u = "\\117",
 			["{"] = "\\123",
@@ -1300,6 +1209,7 @@ securecall(function() -- uipanel: token
 	do
 		local pyName = newWidgetName("AB:PY!")
 		local py = CreateFrame("Button", pyName, nil, "SecureActionButtonTemplate")
+		SecureHandlerWrapScript(py, "OnClick", py, [[self:SetAttribute("useOnKeyDown", not not down)]])
 		py:SetAttribute("type", "click")
 		function widgetClickCommand(k, w)
 			if w == nil then
@@ -1325,18 +1235,21 @@ securecall(function() -- uipanel: token
 			CHARACTER,
 			icon = "Interface/Icons/inv_helmet_25",
 			gw = CharacterFrame,
+			tcr = 1,
 			tw = CharacterFrameTab1
 		},
 		reputation = {
 			REPUTATION,
 			icon = "Interface/Icons/Achievement_Reputation_01",
 			gw = ReputationFrame,
+			tcr = 1,
 			tw = CharacterFrameTab3
 		},
 		currency = {
 			CURRENCY,
 			icon = "Interface/Icons/INV_Misc_Coin_17",
 			gw = TokenFrame,
+			tcr = 1,
 			tw = CharacterFrameTab4,
 			req = function()
 				return GetCurrencyListSize() > 0
@@ -1362,8 +1275,7 @@ securecall(function() -- uipanel: token
 			ACHIEVEMENTS,
 			icon = "Interface/Icons/Achievement_General",
 			gn = "AchievementFrame",
-			tw = AchievementMicroButton,
-			tcr = 1
+			tw = AchievementMicroButton
 		},
 		quests = {
 			QUESTLOG_BUTTON,
@@ -1386,8 +1298,8 @@ securecall(function() -- uipanel: token
 		adventureguide = {
 			ADVENTURE,
 			icon = "Interface/Icons/INV_Misc_Book_07",
-			gw = EncounterJournal,
-			tw = EncounterJournalMicroButton
+			gn = "EncounterJournal",
+			tw = EJMicroButton
 		},
 		store = {
 			MAINMENUBAR_STORE_BUTTON,
@@ -1408,8 +1320,9 @@ securecall(function() -- uipanel: token
 		map = {
 			WORLD_MAP,
 			icon = "Interface/Icons/Inv_Misc_Map08",
-			gw = WorldMapFrame,
-			tw = MiniMapWorldMapButton
+			gn = "WorldMapFrame",
+			tmt = "",
+			pre = function() ToggleWorldMap() end
 		},
 		social = {
 			SOCIAL_BUTTON,
@@ -1426,9 +1339,13 @@ securecall(function() -- uipanel: token
 		options = {
 			OPTIONS,
 			icon = "Interface/Icons/INV_Misc_Wrench_01",
-			gw = InterfaceOptionsFrame,
+			gw = SettingsPanel or InterfaceOptionsFrame,
 			open = function()
-				InterfaceOptionsFrame_Show()
+				if Settings and Settings.Open then
+					Settings.Open()
+				else
+					ShowUIPanel(SettingsPanel or InterfaceOptionsFrame)
+				end
 			end
 		},
 		macro = {
@@ -1453,9 +1370,9 @@ securecall(function() -- uipanel: token
 			end
 		},
 		csp = {
-			gw = InterfaceOptionsFrame,
+			gw = SettingsPanel or InterfaceOptionsFrame,
 			cpreamble = true,
-			cw = closeButton(InterfaceOptionsFrame, "csp")
+			cw = closeButton(SettingsPanel or InterfaceOptionsFrame, "csp")
 		},
 		cgm = {
 			gw = GameMenuFrame,
@@ -1466,9 +1383,10 @@ securecall(function() -- uipanel: token
 	do
 		local exName = newWidgetName("AB:PX!")
 		local clickEx = CLICK .. " " .. exName .. " "
-		local cmdPrefix = clickEx
-		local cmdDuckPrefix = cmdPrefix .. "csp 1\n" .. clickEx .. "cgm 1\n" .. clickEx
+		local cmdCloseMenu = clickEx .. "cgm 1\n" .. clickEx
+		local cmdDuckPrefix = clickEx .. "csp 1\n" .. cmdCloseMenu
 		local ex = CreateFrame("Button", exName, nil, "SecureActionButtonTemplate")
+		SecureHandlerWrapScript(ex, "OnClick", ex, [[self:SetAttribute("useOnKeyDown", not not down)]])
 		ex:SetAttribute("type", "macro")
 		local function isEnabled(w)
 			local e = w:IsEnabled()
@@ -1477,8 +1395,8 @@ securecall(function() -- uipanel: token
 		local function prerun(k)
 			local i, r = panels[k], 0
 			local tw, gw, cw, cw2, ow, ofun = i.tw, i.gw, i.cw, i.cw2, i.ow, i.open
-			if tw and not isEnabled(tw) then
-				r = i.tcr and r + 1 or r;
+			if i.tcr and not isEnabled(tw) then
+				r = r + 1
 				tw:Enable()
 			end
 			if cw or ow or ofun then
@@ -1553,7 +1471,7 @@ securecall(function() -- uipanel: token
 			if v.post then
 				tmt = tmt .. (tmt:sub(-1) ~= "\n" and "\n" or "") .. clickEx .. "post-" .. k
 			end
-			tmt = tmt and ((v.noduck and cmdPrefix or cmdDuckPrefix) .. k .. " 1\n" .. tmt)
+			tmt = tmt and ((v.noduck and clickEx or k == "options" and cmdCloseMenu or cmdDuckPrefix) .. k .. " 1\n" .. tmt)
 			return tmt
 		end
 		local pmeta = {
@@ -1581,15 +1499,17 @@ securecall(function() -- uipanel: token
 		end
 	end
 	do -- further panels init
-		panels.options.cw = closeButton(InterfaceOptionsFrame)
+		panels.options.cw = closeButton(SettingsPanel or InterfaceOptionsFrame)
 		panels.macro.postmt = widgetClickCommand("cmf", panels.macro.cw)
 		panels.gamemenu.cw = panels.cgm.cw
-		function EV.ADDON_LOADED()
+		local function attachMacroPanel()
 			if MacroFrame then
 				panels.macro.cw:SetParent(MacroFrame)
-				return "remove"
+				T.Off("ADDON_LOADED", attachMacroPanel)
 			end
 		end
+		T.OnStart(attachMacroPanel)
+		T.On("ADDON_LOADED", attachMacroPanel)
 	end
 	-- Force-evaluate mainText for all panels NOW (at load time, before PLAYER_ENTERING_WORLD).
 	-- prepareMacroText calls py:SetAttribute — must happen before login to avoid taint.

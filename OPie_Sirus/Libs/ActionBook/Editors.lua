@@ -34,7 +34,7 @@ do
 		e:SetScript("OnClick", callSave)
 		fButtons[i] = e
 	end
-	T.Evie.After(0, function()
+	T.OnStart(function()
 		local TS = T.TenSettings
 		for i = 1, TS and #fButtons or 0 do
 			TS:StyleCheckButton(fButtons[i])

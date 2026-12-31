@@ -1,5 +1,5 @@
 ﻿local M, I, _, T = {}, {}, ...
-local EV, XU, noop = T.Evie, T.exUI, function()
+local XU, noop = T.exUI, function()
 end
 local GFX = ([[Interface\AddOns\%s\gfx\]]):format((...))
 local REVERT = T.compat.REVERT
@@ -144,11 +144,13 @@ do -- EscapeCallback
 	local catchers = {}
 	local function refresh()
 		if InCombatLockdown() then
+			if T.Core.active then T.Core:AfterCombat("settings-escape", refresh) end
 			return
 		end
 		for i = 1, #catchers do
 			ClearOverrideBindings(catchers[i])
 		end
+		if not T.Core.active then return end
 		for i = 1, #catchers do
 			local c = catchers[i]
 			if c.owner:IsVisible() then
@@ -156,24 +158,22 @@ do -- EscapeCallback
 			end
 		end
 	end
-	local pending
 	local function refreshSoon()
-		refresh()
-		if not pending then
-			pending = true
-			EV.After(0, function()
-				pending = nil
-				refresh()
-			end)
+		if T.Core.active then
+			refresh()
+			T.Core:NextFrame("settings-escape", refresh)
 		end
 	end
+	T.OnStart(function(m)
+		refresh()
+		m:OnRelease(refresh)
+	end)
 	local function ESC_OnClick(self)
 		if GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus() ~= nil then
 			return
 		end
 		return self.callback(self.owner, self.key)
 	end
-	EV.PLAYER_REGEN_ENABLED = refresh
 	function M:EscapeCallback(parent, key2, callback)
 		if callback == nil then
 			callback, key2 = key2, nil
@@ -651,34 +651,24 @@ do -- TenSettingsFrame
 		end
 	end
 
-	do -- Detect settings dismissal, archive undo stack
-		local cueWatcher
-		do
-			local waitLeft, watcher = 0, CreateFrame("Frame")
-			watcher:Hide()
-			watcher:SetScript("OnUpdate", function(_, elapsed)
-				if elapsed and elapsed < waitLeft then
-					waitLeft = waitLeft - elapsed
-					return
-				end
-				waitLeft = 0.2
-				if TenSettingsFrame:IsVisible() or I.undo:GetState() == 0 then
-					watcher:Hide()
-				elseif not TenSettingsFrame:IsShown() then
-					if currentSettingsTenant then
-						settings_hide(true, true)
-					end
-					I.undo:ArchiveStack()
-					watcher:Hide()
-				end
-			end)
-			function cueWatcher()
-				waitLeft = 0
-				watcher:Show()
-			end
-		end
-		CreateFrame("Frame", nil, TenSettingsFrame):SetScript("OnHide", cueWatcher)
+	function T.CloseSettings()
+		if currentSettingsTenant or TenSettingsFrame:IsShown() then settings_hide(true, true) end
 	end
+	local function checkDismissed()
+		if TenSettingsFrame:IsVisible() or I.undo:GetState() == 0 then return end
+		if TenSettingsFrame:IsShown() then
+			T.Core:Timer("settings-dismiss", 0.2, checkDismissed)
+		elseif currentSettingsTenant then
+			settings_hide(true, true)
+		else
+			I.undo:ArchiveStack()
+		end
+	end
+	T.OnStart(function(m)
+		m:HookScript(TenSettingsFrame, "OnHide", function()
+			m:NextFrame("settings-dismiss", checkDismissed)
+		end)
+	end)
 
 	TenSettingsFrame.ClosePanelButton:SetScript("OnClick", function()
 		settings_hide(true)
@@ -753,7 +743,7 @@ do -- TenSettingsFrame
 end
 
 do -- M:CreateUndoHandle()
-	local undoStack, archives, undo, uhandle, pendingNotify = {}, {}, {}, {}, false
+	local undoStack, archives, undo, uhandle = {}, {}, {}, {}
 	local MAX_ARCHIVES = 10
 	I.undo = undo
 	local function storeUndoEntry(idx, ns, key, func, ...)
@@ -789,7 +779,6 @@ do -- M:CreateUndoHandle()
 		end
 	end
 	local function notifyStateChanged()
-		pendingNotify = false
 		I.OnUndoStateChange()
 	end
 	function undo:UnwindStack()
@@ -833,9 +822,8 @@ do -- M:CreateUndoHandle()
 		end
 	end
 	function undo:NotifyStateChanged()
-		if not pendingNotify and I.OnUndoStateChange then
-			pendingNotify = true
-			EV.After(0, notifyStateChanged)
+		if T.Core.active and I.OnUndoStateChange then
+			T.Core:NextFrame("settings-undo", notifyStateChanged)
 		end
 	end
 	function uhandle:search(key)

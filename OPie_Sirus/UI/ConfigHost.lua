@@ -24,16 +24,20 @@ do -- /opie
 		print("|cff0080ffOPie|r |cffffffff" .. (GetAddOnMetadata(ADDON, "Version") or "??") .. "|r" .. sx)
 	end
 	local function showConfigHome()
-		T.ConfigHomePanel:OpenPanel()
+		if T.Core.active then T.ConfigHomePanel:OpenPanel() end
 	end
 	T.AddSlashSuffix = addSuffix
 
-	SLASH_OPIE1, SLASH_OPIE2 = "/opie", "/op"
-	SlashCmdList["OPIE"] = function(args, ...)
+	local function dispatch(args, ...)
 		local ext = slashExtensions[(args:match("%S+") or ""):lower()]
 		ext = ext or T.ConfigHomePanel and showConfigHome or showVersionText
 		ext(args, ...)
 	end
+	T.OnStart(function(m)
+		m:Slash("opie", dispatch)
+		m:Slash("op", dispatch)
+		m:Slash("rk", T.ShowCustomRingsPanel)
+	end)
 	addSuffix(showVersionText, "version", "v")
 	addSuffix(showConfigHome, "conf", "c")
 	OPie_OpenSettings = showConfigHome
@@ -125,7 +129,7 @@ do -- config.bind
 			GameTooltip:AddLine(L "The binding will update to reflect the value of this macro options expression.",
 				HIGHLIGHT_FONT_COLOR.r, HIGHLIGHT_FONT_COLOR.g, HIGHLIGHT_FONT_COLOR.b, 1)
 			GameTooltip:AddLine(
-				"Готовые условия с описанием — в настройках фрагмента, под списком параметров.",
+				"Готовые условия с описанием — в настройках сектора, под списком параметров.",
 				HIGHLIGHT_FONT_COLOR.r, HIGHLIGHT_FONT_COLOR.g, HIGHLIGHT_FONT_COLOR.b, 1)
 			GameTooltip:AddLine((L "Example: %s."):format(GREEN_FONT_COLOR_CODE ..
 															  "[combat] ALT-C; [nomounted] CTRL-F|r"),
@@ -406,116 +410,26 @@ function config.checkSVState(frame, forceAlert)
 		msg .. "\n\n" .. L "Any changes you make now will not be saved.", L "Understood; edit anyway", ackSVWarning)
 end
 
-do -- minimap button
-	local EV, GT = T.Evie, T.NotGameTooltip or GameTooltip
+do
 	local mmPrefs = PC:RegisterPVar("MinimapButton", {})
-	local ownButton, DBIcon
-	local function createOwnButton()
-		local btn = CreateFrame("Button", "OPieMinimapButton", Minimap)
-		ownButton = btn
-		btn:SetSize(31, 31)
-		btn:SetFrameStrata("MEDIUM")
-		btn:SetFrameLevel(8)
-		btn:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
-		local bg = btn:CreateTexture(nil, "BACKGROUND")
-		bg:SetSize(20, 20)
-		bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
-		bg:SetPoint("TOPLEFT", 7, -5)
-		local icon = btn:CreateTexture(nil, "ARTWORK")
-		icon:SetSize(20, 20)
-		icon:SetTexture("Interface\\Icons\\INV_Misc_Wrench_01")
-		icon:SetTexCoord(0.05, 0.95, 0.05, 0.95)
-		icon:SetPoint("TOPLEFT", 7, -5)
-		btn.icon = icon
-		local border = btn:CreateTexture(nil, "OVERLAY")
-		border:SetSize(53, 53)
-		border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
-		border:SetPoint("TOPLEFT")
-		local mmAngle = tonumber(mmPrefs.minimapPos) or 220
-		local function applyMinimapAngle(a)
-			mmAngle = a
-			btn:ClearAllPoints()
-			btn:SetPoint("CENTER", Minimap, "CENTER", 79 * math.cos(math.rad(a)), 79 * math.sin(math.rad(a)))
-		end
-		applyMinimapAngle(mmAngle)
-		local dragging = false
-		btn:RegisterForDrag("LeftButton")
-		btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-		btn:SetScript("OnMouseDown", function(self)
-			self.icon:SetTexCoord(0, 1, 0, 1)
-		end)
-		btn:SetScript("OnMouseUp", function(self)
-			self.icon:SetTexCoord(0.05, 0.95, 0.05, 0.95)
-		end)
-		btn:SetScript("OnDragStart", function(self)
-			dragging = true
-			self.icon:SetTexCoord(0, 1, 0, 1)
-			self:LockHighlight()
-			self:SetScript("OnUpdate", function()
-				local mx, my = Minimap:GetCenter()
-				local cx, cy = GetCursorPosition()
-				local s = Minimap:GetEffectiveScale()
-				applyMinimapAngle(math.deg(math.atan2(cy / s - my, cx / s - mx)) % 360)
-			end)
-		end)
-		btn:SetScript("OnDragStop", function(self)
-			dragging = false
-			self.icon:SetTexCoord(0.05, 0.95, 0.05, 0.95)
-			self:UnlockHighlight()
-			self:SetScript("OnUpdate", nil)
-			mmPrefs.minimapPos = mmAngle
-		end)
-		btn:SetScript("OnClick", function(_, button)
-			if not dragging and button == "LeftButton" then
-				OPie_OpenSettings()
-			end
-		end)
-		btn:SetScript("OnEnter", function(self)
-			GT:SetOwner(self, "ANCHOR_LEFT")
-			GT:AddLine("OPie")
-			GT:AddLine(L "Left click: Open settings", 1, 1, 1)
-			GT:Show()
-		end)
-		btn:SetScript("OnLeave", function()
-			GT:Hide()
-		end)
-	end
-	local function applyMinimapButtonState()
-		local hide = mmPrefs.hide == true
-		if DBIcon then
-			if DBIcon.Refresh then
-				DBIcon:Refresh("OPie", mmPrefs)
-			elseif hide then
-				DBIcon:Hide("OPie")
-			else
-				DBIcon:Show("OPie")
-			end
-		elseif ownButton then
-			if hide then
-				ownButton:Hide()
-			else
-				ownButton:Show()
-			end
-		end
-	end
 	function T.IsMinimapButtonShown()
 		return mmPrefs.hide ~= true
 	end
 	function T.SetMinimapButtonShown(show)
-		mmPrefs.hide = not show or nil
-		applyMinimapButtonState()
-	end
-	EV.PLAYER_LOGIN = function()
-		local lib = LibStub and LibStub("LibDBIcon-1.0", true)
-		local LDB = LibStub and LibStub("LibDataBroker-1.1", true)
-		local obj = LDB and LDB.GetDataObjectByName and LDB:GetDataObjectByName("OPie")
-		if lib and obj and not (lib.IsRegistered and lib:IsRegistered("OPie")) then
-			DBIcon = lib
-			lib:Register("OPie", obj, mmPrefs)
-		else
-			createOwnButton()
-			applyMinimapButtonState()
+		mmPrefs.hide = not show
+		if T.Core.active then
+			LibStub("LibDBIcon-1.0"):Refresh("OPie", mmPrefs)
 		end
-		return "remove"
 	end
+	T.OnStart(function(m)
+		m:UI():MinimapButton({
+			name = "OPie",
+			save = mmPrefs,
+			icon = "Interface\\Icons\\INV_Misc_Wrench_01",
+			tooltip = {"OPie", L "Left click: Open settings"},
+			onClick = function(button)
+				if button == "LeftButton" then OPie_OpenSettings() end
+			end
+		})
+	end)
 end

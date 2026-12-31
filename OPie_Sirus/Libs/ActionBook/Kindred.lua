@@ -2,8 +2,8 @@ local MAJ, REV, _, T = 1, 34, ...
 if T.SkipLocalActionBook then
 	return
 end
-local KR, EV, WR = {}, T.Evie, T.Ware
-assert(EV and WR and 1, "Incompatible library bundle")
+local KR, WR = {}, T.Ware
+assert(WR and 1, "Incompatible library bundle")
 
 local function assert(condition, err, ...)
 	return condition or error(tostring(err):format(...), 3)((0)[0])
@@ -43,7 +43,7 @@ do
 		if frame then
 			return self:SetFrameRef(ref, frame)
 		else
-			return (self.SetAttributeNoHandler or self.SetAttribute)(self, "_frameref-" .. ref, nil)
+			return self:SetAttribute("frameref-" .. ref, nil)
 		end
 	end
 end
@@ -260,7 +260,7 @@ core:Execute([==[-- Kindred.Init
 						cres = (not not cres) == goal
 					elseif ctype == "irun" then
 						local markType = c[4]
-						if isInLockdown then
+						if isInLockdown or SecureCmdOptionParse("[combat] 1") then
 							cres = markType == "+"
 						elseif _shadowES and _shadowES[name] then
 							cres = (not not _shadowES[name](name, c[5], target, markType, futureID)) == goal
@@ -630,33 +630,40 @@ core:SetAttribute("_onstate-bonusbar", [[-- Kindred:SyncBonusBarState
 ]])
 local function syncLockdown(e)
 	-- Not a StateDriver: grace expires before SSDM updates
-	core:SetAttribute("state-lockdown", e == "PLAYER_REGEN_DISABLED")
+	if not InCombatLockdown() then
+		core:SetAttribute("state-lockdown", e == "PLAYER_REGEN_DISABLED")
+	elseif e == "PLAYER_REGEN_ENABLED" then
+		T.Core:AfterCombat("condition-lockdown", syncLockdown)
+	end
 end
-EV.PLAYER_REGEN_DISABLED, EV.PLAYER_REGEN_ENABLED = syncLockdown, syncLockdown
+T.On("PLAYER_REGEN_DISABLED", syncLockdown)
+T.On("PLAYER_REGEN_ENABLED", syncLockdown)
 function core:throw(err)
 	return error(err, 2)
 end
 local PackDefer, ClearDefer
 do
-	local execQueue, cPack = {}
-	local function execPack()
-		return KR[cPack[1]](KR, unpack(cPack, 3, 2 + cPack[2]))
+	local execQueue = {}
+	local function execPack(pack)
+		return KR[pack[1]](KR, unpack(pack, 3, 2 + pack[2]))
+	end
+	local function flush()
+		for k, v in pairs(execQueue) do
+			execQueue[k] = nil
+			securecall(execPack, v)
+		end
 	end
 	function PackDefer(key, method, ...)
+		local first = not next(execQueue)
 		execQueue[key] = {method, select("#", ...), ...}
+		if first and T.Core.active then
+			T.Core:AfterCombat("conditionals", flush)
+		end
 	end
 	function ClearDefer(key)
-		if execQueue[key] then
-			execQueue[key] = nil
-		end
+		execQueue[key] = nil
 	end
-	function EV:PLAYER_REGEN_ENABLED()
-		for k, v in pairs(execQueue) do
-			cPack, execQueue[k] = v, nil
-			securecall(execPack)
-		end
-		cPack = nil
-	end
+	T.OnStart(flush)
 end
 
 local soEscapeSeqToLiteral = WR.GetBackingRestrictedTable(coreEnvW).soEscapeSeqToLiteral

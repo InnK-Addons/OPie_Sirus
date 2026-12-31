@@ -1,7 +1,7 @@
 local AB, _, T = OPie.ActionBook:compatible(2, 14), ...
-local ORI, EV, L = OPie.UI, T.Evie, T.L
+local ORI, L = OPie.UI, T.L
 local C_Minimap = T.compat.C_Minimap
-assert(AB and ORI and EV and L and 1, 'Incompatible library bundle')
+assert(AB and ORI and L and 1, 'Incompatible library bundle')
 
 local function generateColor(c, n)
 	local hue, v, s = (15 + (c - 1) * 360 / n) % 360, 1, 0.85
@@ -67,6 +67,9 @@ OPie:SetRing("OPieTracking", col, {
 	hotkey = "ALT-F"
 })
 AB:AddObserver("internal.collection.preopen", preClick, col)
-function EV.PLAYER_ENTERING_WORLD()
-	return "remove", preClick(col, nil, col)
+local function refreshTracking()
+	preClick(col, nil, col)
+	return "remove"
 end
+T.OnStart(refreshTracking)
+T.On("PLAYER_ENTERING_WORLD", refreshTracking)

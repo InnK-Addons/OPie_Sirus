@@ -6,8 +6,8 @@ end
 local AB = T.ActionBook:compatible(2, 21)
 local RW = T.ActionBook:compatible("Rewire", 1, 27)
 local IM = T.ActionBook:compatible("Imp", 1, 8)
-local EV = T.Evie
-assert(AB and RW and IM and EV and 1, "Incompatible library bundle")
+
+assert(AB and RW and IM and 1, "Incompatible library bundle")
 local L = T.ActionBook.L
 local CA = T.compat
 local strcmputf8i, GetSpellBookItemName, GetSpellBookItemInfo = CA.strcmputf8i, CA.GetSpellBookItemName, CA.GetSpellBookItemInfo
@@ -21,24 +21,6 @@ T.SpellRankFilter = spellRankFilter
 local function icmp(a, b)
 	return strcmputf8i(a, b) < 0
 end
-local function getContainerItemLootState(bag, slot)
-	local name, _, _, _, readable, lootable = GetContainerItemInfo(bag, slot)
-	if not name then
-		return nil
-	end
-	return {
-		isReadable = readable,
-		hasLoot = lootable
-	}
-end
-local function isItemInteresting(tf, testIdx, bag, slot, iid)
-	if testIdx == 2 then
-		local r = tf(bag, slot)
-		return r and (r.hasLoot or r.isReadable)
-	end
-	return tf(iid)
-end
-
 do
 	local GENERAL_TAB = 1
 	local WRATH_SKIP_TABS = {
@@ -91,64 +73,41 @@ do
 	end
 	local function collectTopRanks()
 		local top = {}
-		for i = 1, GetNumSpellTabs() + 12 do
-			local tabName, ico, ofs, c = GetSpellTabInfo(i)
-			if not ofs or (c or 0) == 0 and i > GetNumSpellTabs() then
-				break
-			end
-			if not isSkippedTab(i, tabName, ico) then
-				for j = ofs + 1, ofs + c do
-					local bookName, rank = spellBookRank(j)
-					if bookName and rank and rank > (top[bookName] or 0) then
-						top[bookName] = rank
-					end
+		for i = 1, GetNumSpellTabs() do
+			local tabName, ico, ofs, count = GetSpellTabInfo(i)
+			if ofs and count and not isSkippedTab(i, tabName, ico) then
+				for slot = ofs + 1, ofs + count do
+					local name, rank = spellBookRank(slot)
+					if name and rank and rank > (top[name] or 0) then top[name] = rank end
 				end
 			end
 		end
 		return top
 	end
+	local function addAbility(add, slot, top, general)
+		local kind, sid = GetSpellBookItemInfo(slot, "spell")
+		if not sid or sid <= 0 or mark[sid] then return end
+		if kind == "FLYOUT" then
+			if GetFlyoutInfo(sid) then
+				mark[sid] = true
+				add("opie.flyout", sid)
+			end
+			return
+		end
+		if kind ~= "SPELL" or IsPassiveSpell(slot, "spell") then return end
+		if general and C_SpellBook and C_SpellBook.IsSpellHiddenForUI and C_SpellBook.IsSpellHiddenForUI(sid) then return end
+		local name, rank = spellBookRank(slot)
+		if isSpecHeaderName(GetSpellInfo(sid), name) or (top and rank and top[name] and rank < top[name]) then return end
+		mark[sid] = true
+		add("spell", sid)
+	end
 	local function addSpells(add)
-		local asv = GetCVar("showAllSpellRanks")
-		if asv and asv ~= "1" then
-			SetCVar("showAllSpellRanks", "1")
-		end
 		local top = spellRankFilter.maxOnly and collectTopRanks()
-		for i = 1, GetNumSpellTabs() + 12 do
-			local tabName, ico, ofs, c = GetSpellTabInfo(i)
-			if not ofs or (c or 0) == 0 and i > GetNumSpellTabs() then
-				break
+		for i = 1, GetNumSpellTabs() do
+			local tabName, ico, ofs, count = GetSpellTabInfo(i)
+			if ofs and count and not isSkippedTab(i, tabName, ico) then
+				for slot = ofs + 1, ofs + count do addAbility(add, slot, top) end
 			end
-			local isSkipped = isSkippedTab(i, tabName, ico)
-			if not isSkipped then
-				for j = ofs + 1, ofs + c do
-					local tex = GetSpellTexture(j, "spell")
-					if tex and type(tex) == "string" then
-						local _, sid = GetSpellBookItemInfo(j, "spell")
-						if sid and sid > 0 and not mark[sid] and not IsPassiveSpell(sid) then
-							local name = GetSpellInfo(sid)
-							local bookName, rank = spellBookRank(j)
-							local isSpecHeader = isSpecHeaderName(name, bookName)
-							local isLowRank = top and rank and bookName and top[bookName] and rank < top[bookName]
-							if not isSpecHeader and not isLowRank then
-								mark[sid] = 1
-								local t2 = tex
-								AB:SetSpellIconOverride(sid, function()
-									return t2
-								end)
-								if name then
-									AB:SetSpellIconOverride(name, function()
-										return t2
-									end)
-								end
-								add("spell", sid)
-							end
-						end
-					end
-				end
-			end
-		end
-		if asv and asv ~= "1" then
-			SetCVar("showAllSpellRanks", asv)
 		end
 	end
 	local flyoutRing, flyoutOwner, staleRing = {}, {}, {}
@@ -198,86 +157,82 @@ do
 				syncFlyout(fid, aid)
 			end
 		end)
-		EV.SPELLS_CHANGED = function()
+		T.On("SPELLS_CHANGED", function()
 			for fid in pairs(flyoutRing) do
 				staleRing[fid] = true
 			end
-		end
+		end)
 	end
 	AB:AugmentCategory(L "General abilities", function(_, add)
+		wipe(mark)
 		local _, _, ofs, count = GetSpellTabInfo(GENERAL_TAB)
-		for j = (ofs or 0) + 1, (ofs or 0) + (count or 0) do
-			local tex = GetSpellTexture(j, "spell")
-			if type(tex) == "string" then
-				local _, sid = GetSpellBookItemInfo(j, "spell")
-				if sid and sid > 0 and not IsPassiveSpell(sid) and not C_SpellBook.IsSpellHiddenForUI(sid) then
-					local name, t2 = GetSpellInfo(sid), tex
-					AB:SetSpellIconOverride(sid, function()
-						return t2
-					end)
-					if name then
-						AB:SetSpellIconOverride(name, function()
-							return t2
-						end)
-					end
-					add(GetFlyoutInfo(sid) and "opie.flyout" or "spell", sid)
-				end
-			end
+		if ofs and count then
+			for slot = ofs + 1, ofs + count do addAbility(add, slot, nil, true) end
 		end
+		wipe(mark)
 	end)
 	AB:AugmentCategory(L "Abilities", function(_, add)
 		wipe(mark)
-		addSpells(add)
+		local saved = GetCVar("showAllSpellRanks")
+		local change = not spellRankFilter.maxOnly and saved and saved ~= "1"
+		if change then SetCVar("showAllSpellRanks", "1") end
+		local ok, err = pcall(addSpells, add)
+		if change then SetCVar("showAllSpellRanks", saved) end
 		wipe(mark)
+		if not ok then error(err, 0) end
 	end)
 	local _, cl = UnitClass("player")
 	if cl == "HUNTER" or cl == "WARLOCK" then
 		AB:AugmentCategory(L "Pet abilities", function(_, add)
 			wipe(mark)
 			for i = 1, HasPetSpells() or 0 do
-				local _, id = GetSpellBookItemInfo(i, "pet")
-				if not id or id == 0 then
-					local name, rank = GetSpellBookItemName(i, "pet")
-					if name then
-						local link = GetSpellLink(name, rank)
-						id = tonumber(link and link:match("|Hspell:(%d+)"))
-					end
-				end
-				if id and id > 0 and not IsPassiveSpell(id) and not mark[id] then
+				local kind, id = GetSpellBookItemInfo(i, "pet")
+				if kind == "SPELL" and id and id > 0 and not mark[id] and not IsPassiveSpell(i, "pet") and GetSpellInfo(id) then
 					mark[id] = true
 					add("petspell", id)
 				end
 			end
-			for s in ("attack stay follow assist defend passive"):gmatch("%S+") do
-				add("petspell", s)
+			for i = 1, #CA.PetCommands do
+				add("petspell", CA.PetCommands[i])
 			end
 			wipe(mark)
 		end)
 	end
 end
-AB:AugmentCategory(L "Items", function(_, add)
-	wipe(mark)
-	local ns, giid = GetContainerNumSlots, GetContainerItemID
-	for t = 0, 2 do
-		local tf = t == 0 and GetItemSpell or t == 1 and IsEquippableItem or getContainerItemLootState
-		for bag = 0, 4 do
-			for slot = 1, ns(bag) do
-				local iid = giid(bag, slot)
-				if iid and not mark[iid] and isItemInteresting(tf, t, bag, slot, iid) then
-					add("item", iid)
-					mark[iid] = 1
-				end
-			end
+do
+	local equipment, readable = {}, {}
+	local function collectItem(add, iid, bag, slot)
+		if not iid or mark[iid] then return end
+		if GetItemSpell(iid) then
+			add("item", iid)
+		elseif IsEquippableItem(iid) then
+			equipment[#equipment + 1] = iid
+		elseif bag then
+			local icon, _, _, _, canRead, canLoot = GetContainerItemInfo(bag, slot)
+			if not icon or not (canRead or canLoot) then return end
+			readable[#readable + 1] = iid
+		else
+			return
 		end
-		for slot = INVSLOT_FIRST_EQUIPPED, t < 2 and INVSLOT_LAST_EQUIPPED or -10 do
-			local iid = GetInventoryItemID("player", slot)
-			if iid and not mark[iid] and tf(iid) then
-				add("item", iid)
-				mark[iid] = 1
-			end
-		end
+		mark[iid] = true
 	end
-end)
+	AB:AugmentCategory(L "Items", function(_, add)
+		wipe(mark)
+		wipe(equipment)
+		wipe(readable)
+		for bag = 0, 4 do
+			for slot = 1, GetContainerNumSlots(bag) or 0 do
+				collectItem(add, GetContainerItemID(bag, slot), bag, slot)
+			end
+		end
+		for slot = INVSLOT_FIRST_EQUIPPED, INVSLOT_LAST_EQUIPPED do
+			collectItem(add, GetInventoryItemID("player", slot))
+		end
+		for i = 1, #equipment do add("item", equipment[i]) end
+		for i = 1, #readable do add("item", readable[i]) end
+		wipe(mark)
+	end)
+end
 AB:AugmentCategory(L "Equipped", function(_, add)
 	for w in
 		("head neck shoulders back chest tabard shirt wrist hands waist legs feet finger1 finger2 trinket1 trinket2"):gmatch(
@@ -285,76 +240,43 @@ AB:AugmentCategory(L "Equipped", function(_, add)
 		add("peq", w)
 	end
 end)
-local function registerCompanionIconOverrides()
+local function registerMountIcons()
+	local icons = wipe(CA.MountIcons)
 	for i = 1, GetNumCompanions("MOUNT") do
 		local _, _, sid, icon = GetCompanionInfo("MOUNT", i)
-		if sid and sid > 0 and icon then
-			local ic = icon
-			AB:SetSpellIconOverride(sid, function()
-				return ic
-			end)
-		end
-	end
-	for i = 1, GetNumCompanions("CRITTER") do
-		local _, _, sid, icon = GetCompanionInfo("CRITTER", i)
-		if sid and sid > 0 and icon then
-			local ic = icon
-			AB:SetSpellIconOverride(sid, function()
-				return ic
-			end)
-		end
+		if sid and sid > 0 then icons[sid] = icon or false end
 	end
 end
-do
-	local f = CreateFrame("Frame")
-	f:RegisterEvent("COMPANION_UPDATE")
-	f:SetScript("OnEvent", registerCompanionIconOverrides)
-	pcall(registerCompanionIconOverrides)
-end
+T.OnStart(registerMountIcons)
+T.On("COMPANION_UPDATE", function(_, kind)
+	if not kind or kind == "MOUNT" then T.Core:NextFrame("mounts", registerMountIcons) end
+end)
 
 do
-	AB:AugmentCategory(COMPANIONS, function(_, add)
-		local seen = {}
-		for i = 1, GetNumCompanions("CRITTER") do
-			local _, _, sid, icon = GetCompanionInfo("CRITTER", i)
-			if sid and sid > 0 and not seen[sid] then
-				seen[sid] = true
-				if icon then
-					local ic = icon
-					AB:SetSpellIconOverride(sid, function()
-						return ic
-					end)
-				end
-				add("spell", sid)
-			end
+	local function addCompanion(add, pid, sid, _, icon)
+		if pid then
+			add("battlepet", pid)
+		else
+			if icon then AB:SetSpellIconOverride(sid, function() return icon end) end
+			add("spell", sid)
 		end
+	end
+	AB:AugmentCategory(COMPANIONS, function(_, add)
+		CA.VisitCompanions(addCompanion, add)
 	end)
 end
 do
 	AB:AugmentCategory(L "Mounts", function(_, add)
-		local n2name, n2icon, sids = {}, {}, {}
+		local names, sids = {}, {}
 		for i = 1, GetNumCompanions("MOUNT") do
-			local _, name, sid, icon = GetCompanionInfo("MOUNT", i)
-			if sid and sid > 0 and not n2name[sid] then
-				n2name[sid] = name or ""
-				n2icon[sid] = icon
+			local _, name, sid = GetCompanionInfo("MOUNT", i)
+			if sid and sid > 0 and not names[sid] then
+				names[sid] = name or ""
 				sids[#sids + 1] = sid
 			end
 		end
-		table.sort(sids, function(a, b)
-			return icmp(n2name[a], n2name[b])
-		end)
-		for i = 1, #sids do
-			local sid = sids[i]
-			local icon = n2icon[sid]
-			if icon then
-				local ic = icon
-				AB:SetSpellIconOverride(sid, function()
-					return ic
-				end)
-			end
-			add("spell", sid)
-		end
+		table.sort(sids, function(a, b) return icmp(names[a], names[b]) end)
+		for i = 1, #sids do add("spell", sids[i]) end
 	end)
 end
 AB:AugmentCategory(L "Macros", function(_, add)
@@ -369,93 +291,17 @@ AB:AugmentCategory(L "Macros", function(_, add)
 	end
 end)
 do
-	local profCatName = TRADE_SKILLS or "Professions"
-	local secCatName = ((SECONDARY_SKILLS or ""):gsub("%s*:%s*$", ""))
-	local PROF_SECONDARY = {
-		["Горное дело"] = {"Выплавка металлов"},
-		["Ювелирное дело"] = {"Просеивание"},
-		["Начертание"] = {"Просеивание"},
-		["Наложение чар"] = {"Распыление"},
-		["Кулинария"] = {"Костер", "Разведение костра"}
-	}
-	AB:AugmentCategory(profCatName, function(_, add)
-		local profSkills, inProfsHeader = {}, false
-		for i = 1, GetNumSkillLines() do
-			local name, isHeader = GetSkillLineInfo(i)
-			if name then
-				if isHeader then
-					inProfsHeader = (name == profCatName) or (secCatName ~= "" and name == secCatName)
-				elseif inProfsHeader then
-					profSkills[name] = true
-				end
-			end
-		end
-
-		local secondaryNames = {}
-		for profName, list in pairs(PROF_SECONDARY) do
-			if profSkills[profName] then
-				for _, sn in ipairs(list) do
-					secondaryNames[sn] = true
-				end
-			end
-		end
-
-		local profSpells, profIcons = {}, {}
-		local secSpells, secIcons = {}, {}
-		for i = 1, GetNumSpellTabs() do
-			local _, _, ofs, count = GetSpellTabInfo(i)
-			if not ofs then
-				break
-			end
-			for j = ofs + 1, ofs + count do
-				local link, tradeLink = GetSpellLink(j, "spell")
-				local isTradeLink = (link and link:find("|Htrade:")) or (tradeLink and tradeLink:find("|Htrade:"))
-				local sid =
-					(link and (tonumber(link:match("|Hspell:(%d+)")) or tonumber(link:match("|Htrade:(%d+)")))) or
-						(tradeLink and tonumber(tradeLink:match("|Htrade:(%d+)")))
-				if sid and sid > 0 then
-					local spellName = GetSpellInfo(sid)
-					local tex = spellName and GetSpellTexture(j, "spell")
-					local texStr = type(tex) == "string" and tex or nil
-					if isTradeLink and spellName and not profSpells[spellName] then
-						profSpells[spellName] = sid
-						profIcons[spellName] = texStr
-					elseif spellName and profSkills[spellName] and not profSpells[spellName] then
-						profSpells[spellName] = sid
-						profIcons[spellName] = texStr
-					elseif spellName and secondaryNames[spellName] then
-						secSpells[spellName] = sid
-						secIcons[spellName] = texStr or secIcons[spellName]
-					end
-				end
-			end
-		end
-
-		for name, sid in pairs(profSpells) do
-			local ic = profIcons[name]
-			if ic then
-				AB:SetSpellIconOverride(sid, function()
-					return ic
-				end)
-			end
+	local function addProfession(add, slot)
+		local kind, sid = GetSpellBookItemInfo(slot, "spell")
+		if kind == "SPELL" and sid and sid > 0 and not mark[sid] then
+			mark[sid], CA.ProfessionSpells[sid] = true, true
 			add("spell", sid)
 		end
-		for profName, list in pairs(PROF_SECONDARY) do
-			if profSkills[profName] and profSpells[profName] then
-				for _, secName in ipairs(list) do
-					local sid = secSpells[secName]
-					if sid then
-						local ic = secIcons[secName]
-						if ic then
-							AB:SetSpellIconOverride(sid, function()
-								return ic
-							end)
-						end
-						add("spell", sid)
-					end
-				end
-			end
-		end
+	end
+	AB:AugmentCategory(TRADE_SKILLS or "Professions", function(_, add)
+		wipe(mark)
+		CA.GetProfessionSkills(nil, addProfession, add)
+		wipe(mark)
 	end)
 end
 do
@@ -498,57 +344,61 @@ do
 	AB:AddCategoryAlias("Miscellaneous", L "Miscellaneous")
 end
 do
+	local function rememberSpell(slot, book, target)
+		local kind, sid = GetSpellBookItemInfo(slot, book)
+		if kind == "PETACTION" and book == "pet" then
+			local name = GetSpellBookItemName(slot, book)
+			if name then CA.PetBook[name] = slot end
+			return
+		end
+		if kind ~= "SPELL" or not sid or sid <= 0 then return end
+		local name = GetSpellBookItemName(slot, book)
+		local texture = GetSpellBookItemTexture(slot, book)
+		target[sid] = texture or false
+		if name and texture then target[name:lower()] = texture end
+		return sid
+	end
+	local function rememberProfession(_, slot)
+		local sid = rememberSpell(slot, "spell", CA.SpellIcons)
+		if sid then CA.ProfessionSpells[sid] = true end
+	end
 	local function registerSpellIcons()
+		wipe(CA.SpellIcons)
+		wipe(CA.ProfessionSpells)
 		for i = 1, GetNumSpellTabs() do
-			local _, _, ofs, c = GetSpellTabInfo(i)
-			if not ofs then
-				break
-			end
-			for j = ofs + 1, ofs + c do
-				local tex = GetSpellTexture(j, "spell")
-				if tex and type(tex) == "string" then
-					local _, sid = GetSpellBookItemInfo(j, "spell")
-					if sid and sid > 0 then
-						local t2, name = tex, GetSpellInfo(sid)
-						AB:SetSpellIconOverride(sid, function()
-							return t2
-						end)
-						if name then
-							AB:SetSpellIconOverride(name, function()
-								return t2
-							end)
-						end
-						RW:SetSpellCastableChecker(sid, function()
-							return true
-						end)
-					end
-				end
+			local _, _, ofs, count = GetSpellTabInfo(i)
+			if ofs and count then
+				for slot = ofs + 1, ofs + count do rememberSpell(slot, "spell", CA.SpellIcons) end
 			end
 		end
-		for i = 1, HasPetSpells() or 0 do
-			local tex = GetSpellTexture(i, "pet")
-			if tex and type(tex) == "string" then
-				local _, sid = GetSpellBookItemInfo(i, "pet")
-				if sid and sid > 0 then
-					local t2, name = tex, GetSpellInfo(sid)
-					AB:SetSpellIconOverride(sid, function()
-						return t2
-					end)
-					if name then
-						AB:SetSpellIconOverride(name, function()
-							return t2
-						end)
-					end
-				end
+		CA.GetProfessionSkills(nil, rememberProfession)
+	end
+	local function registerPetIcons()
+		wipe(CA.PetIcons)
+		wipe(CA.PetBook)
+		wipe(CA.PetBar)
+		for i = 1, HasPetSpells() or 0 do rememberSpell(i, "pet", CA.PetIcons) end
+		if UnitExists("pet") then
+			for i = 1, NUM_PET_ACTION_SLOTS do
+				local token, _, _, isToken = GetPetActionInfo(i)
+				if token and isToken then CA.PetBar[token] = i end
 			end
 		end
 	end
-	do
-		local f = CreateFrame("Frame")
-		f:RegisterEvent("PLAYER_LOGIN")
-		f:RegisterEvent("SPELLS_CHANGED")
-		f:SetScript("OnEvent", registerSpellIcons)
+	T.OnStart(registerSpellIcons)
+	T.OnStart(registerPetIcons)
+	local function onSpellUpdate()
+		T.Core:NextFrame("spellbook", registerSpellIcons)
 	end
+	T.On("SPELLS_CHANGED", onSpellUpdate)
+	local function onPetUpdate(event, unit)
+		if event ~= "UNIT_PET" or unit == "player" then T.Core:NextFrame("petbook", registerPetIcons) end
+	end
+	T.On("PET_BAR_UPDATE", onPetUpdate)
+	T.On("PET_UI_UPDATE", onPetUpdate)
+	T.On("SPELLS_CHANGED", onPetUpdate)
+	T.On("UNIT_PET", onPetUpdate)
+	T.On("SKILL_LINES_CHANGED", onSpellUpdate)
 end
 do
 	local panels = {"character", "reputation", "currency", "spellbook", "talents", "achievements", "quests",

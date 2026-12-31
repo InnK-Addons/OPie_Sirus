@@ -1,8 +1,8 @@
 local ADDON, T = ...
 
-local AB, ORI, EV, L, PC, XU, config, KR = T.ActionBook, OPie.UI, T.Evie, T.L, T.OPieCore, T.exUI, T.config, nil
+local AB, ORI, L, PC, XU, config, KR = T.ActionBook, OPie.UI, T.L, T.OPieCore, T.exUI, T.config, nil
 AB, KR = AB and AB:compatible(2, 14), AB and AB:compatible("Kindred", 1, 34)
-assert(ORI and EV and L and PC and XU and config and AB and KR, "Incompatible library bundle")
+assert(ORI and L and PC and XU and config and AB and KR, "Incompatible library bundle")
 local GameTooltip = T.NotGameTooltip or GameTooltip
 local TS, GFX = T.TenSettings, ([[Interface\AddOns\%s\gfx\]]):format(ADDON)
 local C_QuestLog = T.compat.C_QuestLog
@@ -50,7 +50,7 @@ do
 		return isQuest, startQuestId and not isQuestActive, rcat
 	end
 end
-local colId, current, changed, pendingChanges
+local colId, current, changed
 local collection, inring, tokItemID, ctok = {
 	__embed = true
 }, {}, {}, 0
@@ -88,11 +88,14 @@ do
 		end
 		for k in pairs(tokCat) do
 			if not inring[k] then
-				tokCat[k], tokItemID[k] = nil
+				tokCat[k], tokItemID[k], colOrder[k] = nil
 			end
 		end
 		table.sort(collection, cmpEntry)
 	end
+end
+local function updateCollection()
+	AB:UpdateActionSlot(colId, collection)
 end
 local function syncRing(_, event, upId)
 	if event ~= "internal.collection.preopen" or upId ~= colId then
@@ -132,20 +135,14 @@ local function syncRing(_, event, upId)
 
 	if changed then
 		sortQICollection()
-	end
-	if not (changed or pendingChanges) then
-	elseif InCombatLockdown() then
-		pendingChanges = true
-	else
-		AB:UpdateActionSlot(colId, collection)
-		pendingChanges = nil
+		T.Core:AfterCombat("quest-items", updateCollection)
 	end
 end
 colId = AB:CreateActionSlot(nil, nil, "collection", collection)
 AB:AddObserver("internal.collection.preopen", syncRing)
-function EV.PLAYER_REGEN_DISABLED()
+T.On("PLAYER_REGEN_DISABLED", function()
 	syncRing(nil, "internal.collection.preopen", colId)
-end
+end)
 
 local function createQI(name)
 	return name == 1 and colId or nil
@@ -194,11 +191,9 @@ do
 		bar:SetScript("OnValueChanged", function(_, nv, isInternal)
 			controller:SetOffset(nv, isInternal)
 		end)
-		edFrame:SetScript("OnEvent", function(_, e, iid, ok)
-			if e == "ITEM_DATA_LOAD_RESULT" and iid and ok then
-				controller:CheckPendingItemIDs()
-			end
-		end)
+	end
+	local function onItemLoaded(_, iid, ok)
+		if iid and ok then controller:CheckPendingItemIDs() end
 	end
 
 	function controller:NewRow(idx)
@@ -299,7 +294,8 @@ do
 		for i = numRowsPV + 1, #rows do
 			rows[i]:Hide()
 		end
-		edFrame[hadPendingGIIR and "RegisterEvent" or "UnregisterEvent"](edFrame, "ITEM_DATA_LOAD_RESULT")
+		local listen = hadPendingGIIR and T.On or T.Off
+		listen("ITEM_DATA_LOAD_RESULT", onItemLoaded)
 	end
 	function controller:GetNumRows()
 		return #idList
@@ -317,8 +313,10 @@ do
 			end
 		end
 		if allDone or not edFrame:IsVisible() then
-			edFrame:UnregisterEvent("ITEM_DATA_LOAD_RESULT")
+			T.Off("ITEM_DATA_LOAD_RESULT", onItemLoaded)
 			edFrame:SetScript("OnShow", not allDone and controller.CheckPendingItemIDs or nil)
+		else
+			T.On("ITEM_DATA_LOAD_RESULT", onItemLoaded)
 		end
 	end
 	function controller:SaveState()

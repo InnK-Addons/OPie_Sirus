@@ -1,17 +1,17 @@
-﻿## Interface: 30300
+﻿## Interface: 50400
 ## Title: |cFF00FF00OPie_Sirus|r
-## Version: 1.43
+## Version: 1.44
 ## X-InnK: 1
 ## X-InnK-Name: OPie
 ## Author: foxlit, Poslevkusie, Accidev
 ## Notes: Group abilities into rings that appear when you hold down a binding.
 ## Notes-ruRU: Объединяет умения в кольца, которые появляются при нажатии назначенных клавиш.
-## SavedVariables: OPie_SavedData
+## Dependencies: !InnK-Libs
+## SavedVariables: OPie_SavedData, OPieFWDB
 ## SavedVariablesPerCharacter: OPie_SavedDataPC
 
-
 Meta\PackTag-6.lua
-Libs\Evie.lua
+Runtime.lua
 Libs\compat.lua
 Libs\exui\exui.xml
 Libs\Ware.lua

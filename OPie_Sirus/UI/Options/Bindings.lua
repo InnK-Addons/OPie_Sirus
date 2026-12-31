@@ -1,5 +1,5 @@
 local _, T = ...
-local L, EV, PC, TS, XU, config, KR = T.L, T.Evie, T.OPieCore, T.TenSettings, T.exUI, T.config,
+local L, PC, TS, XU, config, KR = T.L, T.OPieCore, T.TenSettings, T.exUI, T.config,
 	T.ActionBook:compatible("Kindred", 1, 0)
 local frame = TS:CreateOptionsPanel(L "Ring Bindings", "OPie")
 frame.desc:SetText(
@@ -401,8 +401,8 @@ T.AddSlashSuffix(function()
 	T.ShowSliceBindingPanel(nil)
 end, "irbind")
 
-function EV:OPIE_PROFILE_SWITCHED()
+T.OnProfileChanged(function()
 	if frame:IsVisible() then
 		frame.refresh()
 	end
-end
+end)

@@ -3,11 +3,11 @@ if T.SkipLocalActionBook then
 	return
 end
 
-local EV, WR = T.Evie, T.Ware
+local WR = T.Ware
 local AB = T.ActionBook:compatible(2, 31)
 local KR = T.ActionBook:compatible("Kindred", 1, 33)
 local RW = T.ActionBook:compatible("Rewire", 1, 40)
-assert(EV and WR and AB and KR and RW and 1, "Incompatible library bundle")
+assert(WR and AB and KR and RW and 1, "Incompatible library bundle")
 local playerClassLocal, playerClass = UnitClass("player")
 local strcmputf8i = T.compat.strcmputf8i
 
@@ -46,18 +46,18 @@ securecall(function() -- zone:Zone/Sub Zone
 		end
 		KR:SetStateConditionalValue("zone", cz or false)
 	end
-	onZoneUpdate()
-	EV.ZONE_CHANGED = onZoneUpdate
-	EV.ZONE_CHANGED_INDOORS = onZoneUpdate
-	EV.ZONE_CHANGED_NEW_AREA = onZoneUpdate
-	EV.PLAYER_ENTERING_WORLD = onZoneUpdate
+	T.OnStart(onZoneUpdate)
+	T.On("ZONE_CHANGED", onZoneUpdate)
+	T.On("ZONE_CHANGED_INDOORS", onZoneUpdate)
+	T.On("ZONE_CHANGED_NEW_AREA", onZoneUpdate)
+	T.On("PLAYER_ENTERING_WORLD", onZoneUpdate)
 end)
 securecall(function() -- me:Player Name/Class
 	KR:SetStateConditionalValue("me", UnitName("player") .. "/" .. playerClassLocal .. "/" .. playerClass)
 end)
 securecall(function() -- form:token
 	local GetSpellName = GetSpellInfo
-	local map, curCnd, pending = playerClass == "DRUID" and {
+	local map, curCnd = playerClass == "DRUID" and {
 		[GetSpellName(40120) or 1] = "/flight",
 		[GetSpellName(33943) or 1] = "/flight",
 		[GetSpellName(1066) or 1] = "/aquatic",
@@ -82,7 +82,7 @@ securecall(function() -- form:token
 	if map then
 		KR:SetAliasConditional("stance", "form")
 		local function syncForm()
-			local GetSpellName, s = GetSpellInfo, ""
+			local s = ""
 			for i = 1, 10 do
 				local _, name = GetShapeshiftFormInfo(i)
 				s = ("%s[form:%d] %d%s;"):format(s, i, i, map[name] or "")
@@ -90,17 +90,12 @@ securecall(function() -- form:token
 			if curCnd ~= s then
 				KR:SetStateConditionalDriver("form", s, true)
 			end
-			curCnd, pending = s, nil
-			return "remove"
+			curCnd = s
 		end
-		EV.PLAYER_LOGIN = syncForm
-		function EV.UPDATE_SHAPESHIFT_FORMS()
-			if InCombatLockdown() then
-				pending = pending or EV.RegisterEvent("PLAYER_REGEN_ENABLED", syncForm) or 1
-			else
-				syncForm()
-			end
-		end
+		T.OnStart(syncForm)
+		T.On("UPDATE_SHAPESHIFT_FORMS", function()
+			T.Core:AfterCombat("forms", syncForm)
+		end)
 	end
 end)
 securecall(function() -- instance:arena/bg/ratedbg/lfr/raid/scenario + outland/northrend/...
@@ -114,8 +109,9 @@ securecall(function() -- instance:arena/bg/ratedbg/lfr/raid/scenario + outland/n
 		itype = mapTypes[itype] or itype or "daze"
 		KR:SetStateConditionalValue("in", itype)
 	end
-	EV.PLAYER_ENTERING_WORLD = syncInstance
-	EV.ZONE_CHANGED_NEW_AREA = syncInstance
+	T.OnStart(syncInstance)
+	T.On("PLAYER_ENTERING_WORLD", syncInstance)
+	T.On("ZONE_CHANGED_NEW_AREA", syncInstance)
 	KR:SetAliasConditional("instance", "in")
 	KR:SetStateConditionalValue("in", "daze")
 end)
@@ -123,12 +119,12 @@ securecall(function() -- petcontrol
 	local hasControl = (playerClass ~= "HUNTER" and playerClass ~= "WARLOCK") or UnitLevel("player") >= 10
 	KR:SetStateConditionalValue("petcontrol", hasControl)
 	if not hasControl then
-		function EV.PLAYER_LEVEL_UP(_, level)
+		T.On("PLAYER_LEVEL_UP", function(_, level)
 			if level >= 10 then
 				KR:SetStateConditionalValue("petcontrol", "*")
 				return "remove"
 			end
-		end
+		end)
 	end
 end)
 securecall(function() -- outpost
@@ -138,8 +134,8 @@ securecall(function() -- level:floor
 	local function syncLevel()
 		KR:SetThresholdConditionalValue("level", UnitLevel("player") or 0)
 	end
-	syncLevel()
-	EV.PLAYER_LEVEL_UP = syncLevel
+	T.OnStart(syncLevel)
+	T.On("PLAYER_LEVEL_UP", syncLevel)
 end)
 securecall(function() -- horde/alliance
 	local function syncFactionGroup(e, u)
@@ -150,8 +146,9 @@ securecall(function() -- horde/alliance
 			KR:SetStateConditionalValue("merc", "")
 		end
 	end
-	syncFactionGroup()
-	EV.PLAYER_ENTERING_WORLD, EV.UNIT_FACTION = syncFactionGroup, syncFactionGroup
+	T.OnStart(syncFactionGroup)
+	T.On("PLAYER_ENTERING_WORLD", syncFactionGroup)
+	T.On("UNIT_FACTION", syncFactionGroup)
 	KR:SetAliasConditional("mercenary", "merc")
 end)
 securecall(function() -- moving
@@ -263,7 +260,7 @@ securecall(function() -- race:token
 	KR:SetStateConditionalValue("race", map[raceToken] or raceToken)
 end)
 securecall(function() -- professions
-	local ct, ot, syncProfInner = {}, {}
+	local ct, ot = {}, {}
 	local GetSpellName = GetSpellInfo
 	local map = {
 		[GetSpellName(3908) or ""] = "tail",
@@ -287,50 +284,21 @@ securecall(function() -- professions
 	}
 	local absentProfs = "cook3 tail3 tail6 fish5 lw6 lw7 eng2 eng3 eng4 eng5 eng6 eng7 eng8 eng9 jc scri arch"
 	map[""] = nil
-	syncProfInner = function()
-		local collapsed, i = nil, 1
-		while i <= GetNumSkillLines() do
-			local text, isHeader, isExpanded, curSkill = GetSkillLineInfo(i)
-			if isHeader then
-				if text and not isExpanded then
-					collapsed = collapsed or {}
-					collapsed[text] = true
-					ExpandSkillHeader(i)
-				end
-			elseif map[text] then
-				ct[map[text]] = curSkill
-			end
-			i = i + 1
-		end
-		for j = collapsed and GetNumSkillLines() or 0, 1, -1 do
-			local text, isHeader = GetSkillLineInfo(j)
-			if isHeader and collapsed[text] then
-				CollapseSkillHeader(j)
-			end
-		end
-		return collapsed ~= nil
-	end
-	local syncPending, lastSync = nil, 0
 	local function syncProf()
 		ct, ot = ot, ct
-		for k in pairs(ct) do
-			ct[k] = nil
-		end
-		local touched = syncProfInner()
-		for k, v in pairs(ct) do
-			if ot[k] ~= v then
-				KR:SetThresholdConditionalValue(k, v)
-				ot[k] = v
+		wipe(ct)
+		local skills = T.compat.GetProfessionSkills({})
+		for name, rank in pairs(skills) do
+			local key = map[name]
+			if key then
+				ct[key] = rank
+				if ot[key] ~= rank then
+					KR:SetThresholdConditionalValue(key, rank)
+				end
 			end
 		end
-		for k, v in pairs(ot) do
-			if ct[k] ~= v then
-				KR:SetThresholdConditionalValue(k, false)
-				ot[k] = nil
-			end
-		end
-		if touched then
-			lastSync = GetTime()
+		for key in pairs(ot) do
+			if not ct[key] then KR:SetThresholdConditionalValue(key, false) end
 		end
 	end
 	for _, v in pairs(map) do
@@ -345,35 +313,22 @@ securecall(function() -- professions
 		KR:SetAliasConditional(alias, real)
 	end
 	local function syncProfSoon()
-		if syncPending or GetTime() - lastSync < 2 then
-			return
-		end
-		syncPending = true
-		EV.After(0.5, function()
-			syncPending = nil
-			syncProf()
-		end)
+		T.Core:Debounce("professions", 0.5, syncProf)
 	end
-	EV.PLAYER_LOGIN, EV.CHAT_MSG_SKILL, EV.SKILL_LINES_CHANGED = syncProf, syncProfSoon, syncProfSoon
+	T.OnStart(syncProf)
+	T.On("CHAT_MSG_SKILL", syncProfSoon)
+	T.On("SKILL_LINES_CHANGED", syncProfSoon)
 end)
 securecall(function() -- pet:stable id; havepet:stable id
 	if playerClass ~= "HUNTER" then
 		KR:SetStateConditionalValue("havepet", false)
 		return
 	end
-	local pt, noPendingSync = {}, true
-	local function syncPet(e)
-		if InCombatLockdown() then
-			if noPendingSync then
-				EV.PLAYER_REGEN_ENABLED, noPendingSync = syncPet, false
-			end
-			return
-		end
-		for k in pairs(pt) do
-			pt[k] = nil
-		end
+	local pt = {}
+	local function syncPet()
+		wipe(pt)
 		local o, hpo
-		for i = 1, NUM_PET_STABLE_SLOTS or 5 do
+		for i = 1, NUM_PET_ACTIVE_SLOTS or 5 do
 			local _, n, _, r = GetStablePetInfo(i)
 			if n and r then
 				local k = n == r and n or (n .. "/" .. r)
@@ -386,19 +341,16 @@ securecall(function() -- pet:stable id; havepet:stable id
 		end
 		KR:SetStateConditionalDriver("pet", "[nopet]; " .. (o and o .. "; 0" or " 0"), true)
 		KR:SetStateConditionalValue("havepet", tostring(hpo or ""))
-		noPendingSync = true
-		return (e == "PLAYER_LOGIN" or e == "PLAYER_REGEN_ENABLED") and "remove"
+	end
+	local function updatePet()
+		T.Core:AfterCombat("pets", syncPet)
 	end
 	KR:SetStateConditionalValue("havepet", false)
-	EV.PLAYER_LOGIN, EV.PET_STABLE_UPDATE, EV.LOCALPLAYER_PET_RENAMED = syncPet, syncPet, syncPet
+	T.OnStart(syncPet)
+	T.On("PET_STABLE_UPDATE", updatePet)
+	T.On("LOCALPLAYER_PET_RENAMED", updatePet)
 end)
-securecall(function() -- game:wrath
-	KR:SetStateConditionalValue("game", "daze")
-	function EV.PLAYER_LOGIN()
-		KR:SetStateConditionalValue("game", "wrath")
-		return "remove"
-	end
-end)
+KR:SetStateConditionalValue("game", "reborn/mop/wrath")
 securecall(function() -- visual
 	local f = CreateFrame("Frame", nil, nil, "SecureFrameTemplate")
 	f:SetAttribute("EvaluateMacroConditional", 'return false')
@@ -538,7 +490,7 @@ end)
 KR:SetStateConditionalValue("holiday", false)
 securecall(function() -- uslot:(slot token)
 	KR:SetStateConditionalValue("uslot", false)
-	local state, noPendingSync, slots = "", 1, {}
+	local state, slots = "", {}
 	for tk, sk in pairs({
 		head = "HEADSLOT",
 		neck = "NECKSLOT",
@@ -561,9 +513,6 @@ securecall(function() -- uslot:(slot token)
 		slots[tk] = ok and slot or nil
 	end
 	local function syncActiveSlots()
-		if InCombatLockdown() then
-			return
-		end
 		local GetItemSpell, o = GetItemSpell
 		for token, i in next, slots do
 			local link, _, sid = token and (GetInventoryItemLink("player", i) or GetInventoryItemID("player", i))
@@ -574,56 +523,42 @@ securecall(function() -- uslot:(slot token)
 				o = o and (o .. "/" .. token) or token
 			end
 		end
-		o, noPendingSync = o or "", 1
+		o = o or ""
 		if state ~= o then
 			state = o
 			KR:SetStateConditionalValue("uslot", o)
 		end
 	end
-	local function syncActiveSlotsIfPending()
-		if not noPendingSync then
-			syncActiveSlots()
-		end
+	local function updateSlots()
+		T.Core:AfterCombat("equipment", syncActiveSlots)
 	end
-	local function cueActiveSlotsSync(e)
-		if noPendingSync and not InCombatLockdown() then
-			EV.After(0, syncActiveSlots)
-		end
-		noPendingSync = nil
-		return e ~= "PLAYER_EQUIPMENT_CHANGED" and "remove"
+	local function cueActiveSlotsSync()
+		T.Core:NextFrame("equipment", updateSlots)
 	end
-	EV.PLAYER_REGEN_ENABLED = syncActiveSlotsIfPending
-	EV.PLAYER_EQUIPMENT_CHANGED = cueActiveSlotsSync
-	EV.PLAYER_ENTERING_WORLD = cueActiveSlotsSync
+	T.OnStart(cueActiveSlotsSync)
+	T.On("PLAYER_EQUIPMENT_CHANGED", cueActiveSlotsSync)
+	T.On("PLAYER_ENTERING_WORLD", cueActiveSlotsSync)
 end)
 securecall(function() -- encount:(e-{id}/token)
 	KR:SetStateConditionalValue("encount", false)
 	KR:SetAliasConditional("encounter", "encount")
-	local CV_ENCOUNT_STATE, state = "actionbook-encount-state", nil
-	local function setEncounterState(newstate)
-		state = newstate
-		KR:SetStateConditionalValue("encount", state)
-		SetCVar(CV_ENCOUNT_STATE, state or "")
+	local function setEncounterState(state)
+		T.encounter = state
+		KR:SetStateConditionalValue("encount", state or false)
 	end
-	function EV:ENCOUNTER_START(eid)
-		if eid and not InCombatLockdown() then
-			setEncounterState("e-" .. eid)
-		end
+	T.On("ENCOUNTER_START", function(_, eid)
+		if eid and not InCombatLockdown() then setEncounterState("e-" .. eid) end
+	end)
+	local function clearEncounter()
+		if T.encounter then setEncounterState(nil) end
 	end
-	function EV:PLAYER_REGEN_ENABLED()
-		if state then
-			setEncounterState(false)
-		end
-	end
-	function EV:PLAYER_ENTERING_WORLD(_, isReload)
-		local s2 = isReload and GetCVar(CV_ENCOUNT_STATE) or ""
-		if not InCombatLockdown() and s2 ~= "" and not state then
-			setEncounterState(s2)
-		else
-			RegisterCVar(CV_ENCOUNT_STATE, "")
-		end
+	T.On("ENCOUNTER_END", clearEncounter)
+	T.On("PLAYER_REGEN_ENABLED", clearEncounter)
+	T.On("PLAYER_ENTERING_WORLD", function(_, _, reload)
+		local state = reload and type(OPie_SavedDataPC) == "table" and OPie_SavedDataPC.Encounter
+		if type(state) == "string" and state:match("^e%-%d+$") then setEncounterState(state) end
 		return "remove"
-	end
+	end)
 end)
 
 securecall(function() -- myth:token

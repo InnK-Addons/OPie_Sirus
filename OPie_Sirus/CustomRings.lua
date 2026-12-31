@@ -1,9 +1,9 @@
 local MAJ, REV, _, T = 3, 64, ...
-local EV, ORI, PC = T.Evie, OPie.UI, T.OPieCore
+local ORI, PC = OPie.UI, T.OPieCore
 local UnitFullName = T.compat.UnitFullName
 local AB, RW, IM = T.ActionBook:compatible(2, 37), T.ActionBook:compatible("Rewire", 1, 10),
 	T.ActionBook:compatible("Imp", 1, 0)
-assert(ORI and AB and RW and IM and EV and PC and 1, "Missing required libraries")
+assert(ORI and AB and RW and IM and PC and 1, "Missing required libraries")
 
 local api, private, NS = {}, {}, {}
 local RK_RingDesc, RK_CollectionIDs, RK_FluxRings, SV = {}, {}, {}
@@ -254,6 +254,7 @@ local function copy(t, copies)
 	return into
 end
 local function updateSliceAction_Z3(slice)
+	if type(slice) ~= "table" then return end
 	local at, v = type(slice[1]) == "string" and slice[1] or SLICE_ACTIONID_TYPE[type(slice.id)]
 	if at == "item" then
 		v = (slice.forceShow and 1 or 0) + (slice.byName and 2 or 0) + (slice.onlyEquipped and 4 or 0)
@@ -483,10 +484,13 @@ local function RK_SanitizeDescription(name, props, isLaxInput, doQueueUpgrade)
 	for i = #props, 1, -1 do
 		local v = props[i]
 		repeat
-			local idt = SLICE_ACTIONID_TYPE[type(v.id)]
+			local idt = type(v) == "table" and SLICE_ACTIONID_TYPE[type(v.id)]
 			if idt then
 				v[1], v[2], v.id = idt, v.id
-			elseif v[1] == nil then
+			elseif type(v) ~= "table" or v[1] == nil then
+				if type(props.onOpen) == "number" and props.onOpen >= i then
+					props.onOpen = props.onOpen > i and props.onOpen - 1 or nil
+				end
 				table.remove(props, i)
 				break
 			end
@@ -496,9 +500,9 @@ local function RK_SanitizeDescription(name, props, isLaxInput, doQueueUpgrade)
 					v._r, v._g, v._b = tonumber(r, 16) / 255, tonumber(g, 16) / 255, tonumber(b, 16) / 255
 				end
 			end
-			v.show = v.show ~= "" and v.show or nil
+			v.show = type(v.show) == "string" and v.show ~= "" and v.show or nil
 			local sliceToken = v.sliceToken or uprefix and type(v._u) == "string" and (uprefix .. v._u) or v.sliceToken
-			local tokenOK = marks[sliceToken] == nil and sliceToken and AB:ReserveToken(sliceToken, NS, name, colID)
+			local tokenOK = type(sliceToken) == "string" and not marks[sliceToken] and AB:ReserveToken(sliceToken, NS, name, colID)
 			if not tokenOK then
 				if not isLaxInput then
 					-- Persistent, globally-unique slice tokens are required for rings created/persisted by external code
@@ -567,7 +571,7 @@ local function resyncRings()
 		securecall(RK_SyncRing, k)
 	end
 end
-EV.PLAYER_REGEN_DISABLED = resyncRings
+T.On("PLAYER_REGEN_DISABLED", resyncRings)
 local function unlockSync()
 	if loadLock < 2 then
 		loadLock = 2
@@ -581,17 +585,19 @@ local function abPreOpen(_, _, id)
 	end
 end
 local function svInitializer(event, _name, sv)
-	if event == "LOGOUT" and loadLock > 0 then
+	if (event == "LOGOUT" or event == "SNAPSHOT") and loadLock > 0 then
 		for k in pairs(sv) do
 			sv[k] = nil
 		end
 		for k, v in pairs(RK_RingDesc) do
 			if type(v) == "table" and not RK_DeletedRings[k] and v.save then
-				sv[k] = RK_SerializeDescription(v, queue[k])
+				sv[k] = RK_SerializeDescription(event == "SNAPSHOT" and copy(v) or v, queue[k])
 			end
 		end
-		for k, v in pairs(RK_DeletedRings) do
-			RK_DeletedRings[k] = queue[k] and true or type(v) ~= "number" and 0 or (v < 99 and v + 1 or nil)
+		if event == "LOGOUT" then
+			for k, v in pairs(RK_DeletedRings) do
+				RK_DeletedRings[k] = queue[k] and true or type(v) ~= "number" and 0 or (v < 99 and v + 1 or nil)
+			end
 		end
 		sv.OPieDeletedRings, sv.OPieFlagStore = next(RK_DeletedRings) and RK_DeletedRings,
 			next(RK_FlagStore) and RK_FlagStore
@@ -600,8 +606,13 @@ local function svInitializer(event, _name, sv)
 		local name, realm, _ = UnitFullName("player")
 		FULLNAME, FACTION, _, CLASS = name .. '-' .. realm, UnitFactionGroup("player"), UnitClass("player")
 
-		local deleted, flags, mousemap = SV.OPieDeletedRings or RK_DeletedRings, SV.OPieFlagStore or RK_FlagStore
-		mousemap, SV.OPieDeletedRings, SV.OPieFlagStore = {
+		local deleted = type(SV.OPieDeletedRings) == "table" and SV.OPieDeletedRings or RK_DeletedRings
+		local flags = type(SV.OPieFlagStore) == "table" and SV.OPieFlagStore or RK_FlagStore
+		SV.OPieDeletedRings, SV.OPieFlagStore = nil
+		for k, v in pairs(SV) do
+			if type(k) ~= "string" or type(v) ~= "table" and v ~= false then SV[k] = nil end
+		end
+		local mousemap = {
 			PRIMARY = PC:GetOption("PrimaryButton"),
 			SECONDARY = PC:GetOption("SecondaryButton")
 		}
@@ -615,7 +626,6 @@ local function svInitializer(event, _name, sv)
 		RK_FlagStore.StoreVersion, RK_FlagStore.FlushedDefaultColors = 3, nil
 
 		loadLock = 1
-		EV.After(0, unlockSync)
 		for k, v in pairs(queue) do
 			if v.hotkey then
 				v.hotkey = v.hotkey:gsub("[^-; ]+", mousemap)
@@ -642,7 +652,6 @@ local function svInitializer(event, _name, sv)
 
 	elseif event == "POST-LOGIN" and loadLock == 1 then
 		unlockSync()
-		collectgarbage("collect")
 	end
 end
 local function ringIterator(isDeleted, k)
@@ -798,7 +807,7 @@ function private:GetSnapshotRing(snap)
 		end
 		for i = 1, #ri do
 			local v, st, sa = ri[i]
-			if not v then
+			if type(v) ~= "table" or v.show and type(v.show) ~= "string" then
 				return
 			end
 			st, sa = v[1], v[2]

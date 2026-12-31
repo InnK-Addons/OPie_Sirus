@@ -74,14 +74,23 @@ end
 local GetAllIcons
 do
 	function GetAllIcons()
-		local a = {}
-		local n = GetNumMacroIcons and GetNumMacroIcons() or 0
-		for i = 1, n do
-			local icon = GetMacroIconInfo(i)
-			if icon then
-				a[#a + 1] = icon
+		local a, seen = {}, {}
+		local function append(loader)
+			local icons = {}
+			loader(icons)
+			for i = 1, #icons do
+				local icon = icons[i]
+				if not seen[icon] then
+					seen[icon] = true
+					if type(icon) == "string" and not icon:find("[/\\]") then
+						icon = "Interface\\Icons\\" .. icon
+					end
+					a[#a + 1] = icon
+				end
 			end
 		end
+		append(GetMacroIcons)
+		append(GetMacroItemIcons)
 		GetAllIcons = function()
 			return a
 		end
@@ -139,7 +148,6 @@ end
 function internal.CreateIconButton(parent, pool, id)
 	local f, sz = CreateFrame("CheckButton", nil, parent, nil, id), 32
 	f:SetSize(sz, sz)
-	f:SetNormalTexture("")
 	f:SetHighlightTexture(SOLID)
 	f:GetHighlightTexture():SetVertexColor(1, 1, 1, 0.14)
 	f:SetCheckedTexture(SOLID)

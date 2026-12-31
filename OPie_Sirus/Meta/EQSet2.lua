@@ -1,7 +1,7 @@
 local _, T = ...
 
-local EV, XU, AB = T.Evie, T.exUI, T.ActionBook:compatible(2, 45)
-assert(EV and XU and AB and 1, "Incompatible library bundle")
+local XU, AB = T.exUI, T.ActionBook:compatible(2, 45)
+assert(XU and AB and 1, "Incompatible library bundle")
 local L, ABL = T.L, AB.L
 local strcmputf8i, C_EquipmentSet = T.compat.strcmputf8i, T.compat.C_EquipmentSet
 
@@ -49,10 +49,7 @@ do -- action handler
 			function markCurrent(id, fp)
 				actionPattern[id], actionGen[id] = fp, syncGen
 			end
-			function EV.EQUIPMENT_SETS_CHANGED()
-				namesStale = true
-			end
-			function EV.PLAYER_REGEN_ENABLED()
+			local function updateSets()
 				if namesStale then
 					bufferSetNames()
 				end
@@ -65,6 +62,10 @@ do -- action handler
 					colsStale = false
 				end
 			end
+			T.On("EQUIPMENT_SETS_CHANGED", function()
+				namesStale = true
+				T.Core:AfterCombat("equipment-sets", updateSets)
+			end)
 			AB:AddObserver("internal.collection.preopen", function(_, _, id)
 				local fp = actionPattern[id]
 				if fp and not InCombatLockdown() and not isCurrent(id) then

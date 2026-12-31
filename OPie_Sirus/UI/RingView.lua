@@ -3,23 +3,16 @@ local GetPhysicalScreenSize = GetPhysicalScreenSize or function()
 	local w, h = string.match((({GetScreenResolutions()})[GetCurrentResolution()] or ""), "(%d+).-(%d+)")
 	return tonumber(w) or 1024, tonumber(h) or 768
 end
-local PC, EV, XU, GameTooltip, L = T.OPieCore, T.Evie, T.exUI, T.NotGameTooltip or GameTooltip, T.L
+local PC, XU, GameTooltip, L = T.OPieCore, T.exUI, T.NotGameTooltip or GameTooltip, T.L
 local IsMetaKeyDown, C_KeyBindings = T.compat.IsMetaKeyDown, T.compat.C_KeyBindings
 local api, iapi, configCache, vis = {}, {}, {}, {}
 local max, min, abs, floor, sin, cos = math.max, math.min, math.abs, math.floor, sin, cos
 local MIN_ANIMATION_FPS, LOCKED_FRAMERATE = 20, 60
-do
-	local ticks = 0
-	local function unlockTick()
-		if ticks < 2 then
-			ticks = ticks + 1
-			EV.After(0.55, unlockTick)
-		else
-			LOCKED_FRAMERATE = nil
-		end
+T.OnStart(function(m)
+	if LOCKED_FRAMERATE then
+		m:After(1.1, function() LOCKED_FRAMERATE = nil end)
 	end
-	EV.After(0, unlockTick)
-end
+end)
 local Slices, GhostIndication, IndicatorFactories = {}, {}, {}
 local ActiveIndicatorFactory, LastRegisteredIndicatorFactory
 
@@ -819,7 +812,7 @@ function iapi:Show(_, _, fastOpen)
 	end
 	setupTransitionAnimation(fastOpen and "fast-in" or "in", OnUpdate_ZoomIn)
 	setIndicationShown(true)
-	EV.SPELL_UPDATE_COOLDOWN = forceMultiUpdate
+	T.On("SPELL_UPDATE_COOLDOWN", forceMultiUpdate)
 end
 function iapi:Hide()
 	setupTransitionAnimation("out", OnUpdate_ZoomOut)
@@ -828,7 +821,7 @@ function iapi:Hide()
 		GameTooltip:Hide()
 	end
 	wipeTokenCache()
-	EV.UnregisterEvent("SPELL_UPDATE_COOLDOWN", forceMultiUpdate)
+	T.Off("SPELL_UPDATE_COOLDOWN", forceMultiUpdate)
 end
 
 function api:SetDisplayOptions(token, icon, label, r, g, b)

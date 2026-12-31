@@ -15,47 +15,6 @@ local function shim(ns, fill)
 	CA[ns] = t
 end
 
--- C_Timer.After: Sirus calls it as colon method; Evie captures the reference before this file loads.
--- Patch via evie.raw rather than C_Timer.After to avoid tainting the global
--- (FrameXML reads C_Timer.After in secure paths → taint → SetTargetClampingInsets blocked).
-do
-	local pending = {}
-	local sf = CreateFrame("Frame")
-	sf:Hide()
-	sf:SetScript("OnUpdate", function(_, dt)
-		local now = GetTime()
-		local i = 1
-		while i <= #pending do
-			local t = pending[i]
-			if now >= t[1] then
-				table.remove(pending, i)
-				t[2]()
-			else
-				i = i + 1
-			end
-		end
-		if #pending == 0 then
-			sf:Hide()
-		end
-	end)
-	local function safeAfter(a, b, c)
-		local delay, fn
-		if type(a) == "number" then
-			delay, fn = a, b
-		else
-			delay, fn = b, c
-		end
-		if type(delay) == "number" and type(fn) == "function" then
-			pending[#pending + 1] = {GetTime() + delay, fn}
-			sf:Show()
-		end
-	end
-	local evie = T.Evie and T.Evie.raw
-	if type(evie) == "table" then
-		evie.After = safeAfter
-	end
-end
-
 shim("C_Widget", {
 	IsFrameWidget = function(v)
 		return type(v) == "table" and type(v[0]) == "userdata"
@@ -73,22 +32,25 @@ shim("C_QuestLog", {
 	end
 })
 
-shim("C_PetJournal", {
-	IsCurrentlySummoned = C_PetJournal and C_PetJournal.GetSummonedPetID and function(guid)
-		return guid ~= nil and C_PetJournal.GetSummonedPetID() == guid
-	end or function()
-		return false
-	end,
-	DismissSummonedPet = DismissCompanion and function()
-		DismissCompanion("CRITTER")
-	end or function()
-	end,
-	SummonPetByGUID = C_PetJournal and C_PetJournal.SummonPetByPetID or function()
-	end,
-	GetPetCooldownByGUID = function()
-		return 0, 0, 1
+function CA.VisitCompanions(visit, context)
+	local shown, owned = C_PetJournal.GetNumPets()
+	local seen = {}
+	for i = 1, math.min(shown, owned or shown) do
+		local name, sid, icon, _, _, _, _, collected, pid = C_PetJournal.GetPetInfoByIndex(i)
+		if collected and pid and sid and not seen[sid] then
+			seen[sid] = true
+			visit(context, pid, sid, name, icon)
+		end
 	end
-})
+	for i = 1, GetNumCompanions("CRITTER") do
+		local _, name, sid, icon = GetCompanionInfo("CRITTER", i)
+		if sid and sid > 0 and not seen[sid] then
+			seen[sid] = true
+			local _, _, _, _, _, _, _, collected, pid = C_PetJournal.GetPetInfoBySpellID(sid)
+			visit(context, collected and pid or nil, sid, name, icon)
+		end
+	end
+end
 
 shim("C_ToyBox", {
 	IsToyUsable = function()
@@ -96,15 +58,7 @@ shim("C_ToyBox", {
 	end
 })
 
-shim("C_MountJournal", {
-	GetMountIDs = function()
-		return {}
-	end,
-	GetMountInfoExtraByID = function()
-		return nil
-	end
-})
--- force nil so mount spells route through the spell handler (GetSpellInfo/GetSpellTexture) instead
+CA.SpellIcons, CA.MountIcons, CA.PetIcons, CA.ProfessionSpells = {}, {}, {}, {}
 
 CA.FindSpellBookSlotBySpellID = FindSpellBookSlotBySpellID or function(spellID)
 	if type(spellID) ~= "number" or spellID == 0 then
@@ -120,10 +74,6 @@ CA.FindSpellBookSlotBySpellID = FindSpellBookSlotBySpellID or function(spellID)
 			end
 		end
 	end
-end
-
-CA.DoesSpellExist = DoesSpellExist or function(name)
-	return not not (GetSpellInfo(name))
 end
 
 do
@@ -173,40 +123,26 @@ do
 	}
 end
 
-CA.C_Minimap = C_Minimap or {
+CA.C_Minimap = {
 	GetNumTrackingTypes = GetNumTrackingTypes,
 	GetTrackingInfo = function(id)
 		local name, tex, active = GetTrackingInfo(id)
-		if not name then
-			return nil
+		if name then
+			return {name = name, texture = tex, active = active and active ~= 0}
 		end
-		return {
-			name = name,
-			texture = tex,
-			active = active
-		}
 	end,
-	SetTracking = function(id, enable)
-		if SetTracking then
-			SetTracking(enable and id or nil)
-		end
-	end
+	SetTracking = SetTracking
 }
 
-CA.C_KeyBindings = C_KeyBindings or {
-	GetBindingByKey = GetBindingByKey or function()
-		return nil
-	end
-}
+CA.C_KeyBindings = {GetBindingByKey = C_KeyBindings and C_KeyBindings.GetBindingByKey or GetBindingByKey}
 
 CA.IsMetaKeyDown = IsMetaKeyDown or function()
 	return false
 end
 
-CA.UnitFullName = UnitFullName or function(unit)
-	local name = UnitName(unit)
-	local realm = GetRealmName and GetRealmName() or ""
-	return name, realm or ""
+function CA.UnitFullName(unit)
+	local name, realm = UnitName(unit)
+	return name, realm and realm ~= "" and realm or GetRealmName()
 end
 
 CA.strcmputf8i = strcmputf8i or function(a, b)
@@ -229,17 +165,29 @@ do
 	end
 end
 
-CA.GetSpellBookItemName = GetSpellBookItemName or GetSpellName
-CA.GetSpellBookItemInfo = GetSpellBookItemInfo or function(index, bookType)
-	local link = GetSpellLink(index, bookType)
-	local id = link and tonumber(link:match("|Hspell:(%d+)"))
-	if id then
-		return "SPELL", id
-	end
-end
+CA.GetSpellBookItemName = GetSpellBookItemName
+CA.GetSpellBookItemInfo = GetSpellBookItemInfo
 
 CA.REVERT = REVERT or "Revert"
 
-CA.IsSpecInfoReady = function()
-	return not (C_GlobalStorage and C_GlobalStorage.GetVar) or C_GlobalStorage.GetVar("ASMSG_SPEC_INFO") ~= nil
+CA.IsSpecInfoReady = C_Talent.IsSpecInfoLoaded
+
+local function collectProfessions(into, visit, context, ...)
+	for i = 1, select("#", ...) do
+		local index = select(i, ...)
+		if index then
+			local name, _, rank, _, count, offset = GetProfessionInfo(index)
+			if name and into then into[name] = rank or 0 end
+			if visit and offset and count then
+				for slot = offset + 1, offset + count do
+					visit(context, slot)
+				end
+			end
+		end
+	end
+	return into
+end
+
+function CA.GetProfessionSkills(into, visit, context)
+	return collectProfessions(into, visit, context, GetProfessions())
 end

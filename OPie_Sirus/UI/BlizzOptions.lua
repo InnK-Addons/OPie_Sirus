@@ -1,4 +1,5 @@
 local ADDON, T = ...
+if not T.framework then return end
 local L = T.L
 
 local panel = CreateFrame("Frame", "OPieInterfaceOptions", InterfaceOptionsFramePanelContainer)
@@ -22,10 +23,11 @@ openButton:SetSize(170, 24)
 openButton:SetPoint("TOPLEFT", notes, "BOTTOMLEFT", 0, -20)
 openButton:SetText(L "Open OPie")
 openButton:SetScript("OnClick", function()
-	if InterfaceOptionsFrame:IsShown() then
-		HideUIPanel(InterfaceOptionsFrame)
+	local host = SettingsPanel or InterfaceOptionsFrame
+	if host and host:IsShown() then
+		HideUIPanel(host)
 	end
-	if T.ConfigHomePanel then
+	if T.Core.active and T.ConfigHomePanel then
 		T.ConfigHomePanel:OpenPanel()
 	end
 end)
@@ -40,6 +42,8 @@ minimapToggle:SetScript("OnClick", function(self)
 end)
 
 function panel.refresh()
+	openButton:SetEnabled(T.Core.active)
+	minimapToggle:SetEnabled(T.Core.active)
 	minimapToggle:SetChecked(T.IsMinimapButtonShown and T.IsMinimapButtonShown() or false)
 end
 function panel.default()

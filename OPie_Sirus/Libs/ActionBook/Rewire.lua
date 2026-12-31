@@ -2,8 +2,8 @@ local MAJ, REV, _GG, _, T = 1, 50, _G, ...
 if T.SkipLocalActionBook then
 	return
 end
-local RW, EV, WR, AB, KR = {}, T.Evie, T.Ware, T.ActionBook:compatible(2, 36), T.ActionBook:compatible("Kindred", 1, 29)
-assert(EV and WR and AB and KR and 1, "Incompatible library bundle")
+local RW, WR, AB, KR = {}, T.Ware, T.ActionBook:compatible(2, 36), T.ActionBook:compatible("Kindred", 1, 29)
+assert(WR and AB and KR and 1, "Incompatible library bundle")
 local PYROLYSIS = {}
 local AreDangerousScriptsAllowed, strcmputf8i = T.compat.AreDangerousScriptsAllowed, T.compat.strcmputf8i
 
@@ -28,6 +28,7 @@ do
 		local bw = CreateFrame("Button", bn, core, "SecureActionButtonTemplate")
 		core:WrapScript(bw, "OnClick", [=[-- Rewire:OnClick_Pre
 			if ns == 0 then return false end
+			self:SetAttribute("useOnKeyDown", not not down)
 			idle[self], numIdle, numActive, ns = nil, numIdle - 1, numActive + 1, ns - 1
 			self:SetAttribute("macrotext", owner:RunAttribute("RunMacro", nil))
 			return nil, 1
@@ -58,24 +59,18 @@ do
 			return s
 		end
 	end
-	local slashKey, slashCommand
+	local slashCommand
 	do
-		local sb, si = "REWIRE_ICE_", 1
-		repeat
-			slashKey, si = sb .. si .. "X", si + 1
-		until SlashCmdList[slashKey] == nil
-		local slash = {}
+		local si, slash = 0, {}
 		for k, v in pairs(_GG) do
 			if type(k) == "string" and k:match("^SLASH_") then
 				slash[v] = k
 			end
 		end
-		si = 0
 		repeat
 			slashCommand, si = "/" .. toAlphabetString(si), si + 1
 		until slash[slashCommand] == nil
 	end
-	_GG["SLASH_" .. slashKey .. "1"] = slashCommand
 	local si, psabName = 0
 	repeat
 		psabName, si = toAlphabetString(si), si + 1
@@ -88,7 +83,7 @@ do
 		local kind = sqi[1]
 		if kind == "CAST" then
 			self:SetAttribute("type", "spell")
-			self:SetAttribute("useOnKeyDown", down)
+			self:SetAttribute("useOnKeyDown", not not down)
 			self:SetAttribute("spell", sqi[2])
 			self:SetAttribute("unit", sqi[3])
 		elseif kind == "CLICK" then
@@ -96,7 +91,7 @@ do
 				return false
 			end
 			self:SetAttribute("type", "click")
-			self:SetAttribute("useOnKeyDown", down)
+			self:SetAttribute("useOnKeyDown", not not down)
 			return PY.delegateButton[sqi[2]] or false
 		else
 			return false
@@ -154,7 +149,7 @@ do
 	function PYROLYSIS:RegisterSlashCmdDelegate(delegate, id)
 		psab:SetAttribute("clickbutton-" .. id, delegate)
 	end
-	do -- SlashCmdList[slashKey](msg, box)
+	do
 		local runHandlers = {
 			[coreEnv.PYtokens.unshift_restore] = function()
 				core:manageUnshift(true)
@@ -174,7 +169,7 @@ do
 			[45] = '-',
 			[47047] = '//'
 		}
-		SlashCmdList[slashKey] = function(_msg, box)
+		local function relay(_msg, box)
 			local sPY = coreEnv.PY
 			if not sPY.pendingResolve then
 				return
@@ -206,6 +201,9 @@ do
 				end
 			end
 		end
+		T.OnStart(function(m)
+			m:Slash(slashCommand:sub(2), relay)
+		end)
 	end
 	core:Execute([=[-- Rewire_Init
 		KR, AB = self:GetFrameRef("Kindred"), self:GetFrameRef("ActionBook")
@@ -649,81 +647,64 @@ function core:clearNamedMacroHinter(name, skipNotifyAB)
 	end
 end
 do -- core:setMute(mute)
-	local f, oSFX, oES, oUEM = CreateFrame("Frame")
-	local muteArmed, muteReqState = false, false
-	function core:setMute(mute)
-		local arm, disarm = mute and not muteArmed, not mute
-		if arm then
-			oSFX, oES = GetCVar("Sound_EnableSFX"), GetCVar("Sound_EnableErrorSpeech")
-			UIErrorsFrame:UnregisterEvent("UI_ERROR_MESSAGE")
-			oUEM = true
-		elseif oUEM and disarm then
-			UIErrorsFrame:RegisterEvent("UI_ERROR_MESSAGE")
-		end
-		if arm or disarm then
-			SetCVar("Sound_EnableSFX", mute and 0 or oSFX)
-			SetCVar("Sound_EnableErrorSpeech", mute and 0 or oES)
-		elseif muteArmed and not mute then
-			SetCVar("Sound_EnableSFX", oSFX)
-			SetCVar("Sound_EnableErrorSpeech", oES)
-		end
-		muteReqState, muteArmed = mute, arm or muteArmed and not disarm
-		f:SetShown(muteArmed)
+	local muted, sfx, speech, errors
+	local function restore()
+		if not muted then return end
+		muted = nil
+		if errors then UIErrorsFrame:RegisterEvent("UI_ERROR_MESSAGE") end
+		if sfx then SetCVar("Sound_EnableSFX", sfx) end
+		if speech then SetCVar("Sound_EnableErrorSpeech", speech) end
 	end
-	f:SetScript("OnUpdate", function()
-		local ost = muteReqState
-		core:setMute(false)
-		if ost then
+	local function check()
+		if muted then
+			restore()
 			error("Muted state persisted after macro execution")
 		end
-	end)
-	coreExecCleanup[#coreExecCleanup + 1] = function()
-		if muteArmed then
-			core:setMute(false)
-		end
 	end
-	f:Hide()
+	function core:setMute(mute)
+		if not mute then return restore() end
+		if muted or not T.Core.active then return end
+		muted = true
+		sfx, speech = GetCVar("Sound_EnableSFX"), GetCVar("Sound_EnableErrorSpeech")
+		errors = UIErrorsFrame:IsEventRegistered("UI_ERROR_MESSAGE")
+		T.Core:NextFrame("macro-mute", check)
+		if errors then UIErrorsFrame:UnregisterEvent("UI_ERROR_MESSAGE") end
+		if sfx then SetCVar("Sound_EnableSFX", 0) end
+		if speech then SetCVar("Sound_EnableErrorSpeech", 0) end
+	end
+	coreExecCleanup[#coreExecCleanup + 1] = restore
 end
 do -- core:manageUnshift(isRestore)
-	local isModified, origValue, modDepth = false, nil, 0
-	local cleanupArmed = false
-	local function cleanup()
-		cleanupArmed = false
-		if isModified then
-			SetCVar("autoUnshift", origValue)
-			isModified, modDepth = false, 0
-			securecall(error, "RW unshift cleanup panic")
+	local depth, original = 0
+	local function restore()
+		if depth == 0 then return end
+		depth = 0
+		SetCVar("autoUnshift", original)
+	end
+	local function check()
+		if depth > 0 then
+			restore()
+			error("RW unshift cleanup panic")
 		end
-		return "remove"
 	end
 	function core:manageUnshift(isRestore)
 		if isRestore then
-			if modDepth > 0 then
-				modDepth = modDepth - 1
-				if modDepth <= 0 then
-					SetCVar("autoUnshift", origValue)
-					isModified = false
-				end
-			end
-		else
-			if not isModified then
-				origValue = GetCVar("autoUnshift")
+			if depth > 1 then depth = depth - 1 else restore() end
+		elseif T.Core.active then
+			if depth == 0 then
+				original = GetCVar("autoUnshift")
+				if not original then return end
+				T.Core:NextFrame("macro-unshift", check)
 				SetCVar("autoUnshift", 0)
 			end
-			isModified, modDepth = true, modDepth > 0 and modDepth + 1 or 1
-			if not cleanupArmed then
-				EV.After(0, cleanup)
-				cleanupArmed = true
-			end
+			depth = depth + 1
 		end
 	end
-	coreExecCleanup[#coreExecCleanup + 1] = function()
-		if cleanupArmed and isModified then
-			modDepth = 1
-			core:manageUnshift(true)
-		end
-	end
+	coreExecCleanup[#coreExecCleanup + 1] = restore
 end
+T.OnStart(function(m)
+	m:OnRelease(core.quietCleanup)
+end)
 
 local function setCommandType(slash, ctype, handler)
 	local PY = coreEnvW.PY
@@ -1075,7 +1056,7 @@ do
 	end
 end
 
-local getCommandKeyFlags
+local getCommandKeyFlags, importCommands
 do
 	local CF_SECURE_OPTIONS = 2 ^ 0
 	local CF_RESOLVE_VAR_VAL = 2 ^ 1 -- requires %variable resolution prior to invocation
@@ -1209,27 +1190,25 @@ do
 		end
 		return IsSecureCmd(_G["SLASH_" .. commandKey .. "1"] or "-?-") and CF_SECURE_BASE or 0
 	end
+	function importCommands()
+		local known = {USE = true, CAST = true, STOPMACRO = true}
+		local function import(key, secure)
+			if known[key] then return end
+			known[key] = true
+			local primary = _G["SLASH_" .. key .. "1"]
+			if type(primary) ~= "string" or secure and not IsSecureCmd(primary) then return end
+			local flags = getCommandKeyFlags(key)
+			if flags ~= 0 then RW:ImportSlashCmdEx(key, flags) end
+		end
+		for k in pairs(type(ChatTypeInfo) == "table" and ChatTypeInfo or hash_ChatTypeInfoList) do import(k) end
+		for k in pairs(SlashCmdList) do import(k) end
+		for k, flags in pairs(keyFlags) do
+			if flags > 0 and flags < CF_INSECURE then import(k, true) end
+		end
+	end
 end
 local function init()
-	local ik = {
-		USE = 1,
-		CAST = 1,
-		STOPMACRO = 1
-	}
-	for k in pairs(type(ChatTypeInfo) == "table" and ChatTypeInfo or hash_ChatTypeInfoList) do
-		local cf = ik[k] == nil and getCommandKeyFlags(k) or 0
-		ik[k] = 1
-		if cf ~= 0 then
-			RW:ImportSlashCmdEx(k, cf)
-		end
-	end
-	for k in pairs(SlashCmdList) do
-		local cf = ik[k] == nil and getCommandKeyFlags(k) or 0
-		ik[k] = 1
-		if cf ~= 0 then
-			RW:ImportSlashCmdEx(k, cf)
-		end
-	end
+	importCommands()
 	for m in ("#mute #unmute #mutenext #parse #nounshift"):gmatch("%S+") do
 		RW:RegisterCommand(m, true, false, core)
 	end
@@ -1582,7 +1561,7 @@ function RW:IsSpellCastable(id, castContext, laxRank)
 		return false, "unknown-sid"
 	end
 
-	return false
+	return T.compat.SpellIcons[id] ~= nil or T.compat.MountIcons[id] ~= nil
 end
 function RW:SetSpellCastableChecker(id, callback)
 	assert(type(id) == "number" and (callback == nil or type(callback) == "function"),

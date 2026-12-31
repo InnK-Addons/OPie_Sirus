@@ -2,8 +2,8 @@ local MAJ, REV, _, T = 2, 52, ...
 if T.SkipLocalActionBook or T.ActionBook then
 	return
 end
-local EV, WR = T.Evie, T.Ware
-assert(EV and WR and 1, 'Incompatible library bundle')
+local WR = T.Ware
+assert(WR and 1, 'Incompatible library bundle')
 local C_Widget = T.compat.C_Widget
 
 local apiV, AB, ext, RWsec = {}, {}, {
@@ -113,6 +113,7 @@ do
 		return bn
 	end
 	local RUNNER_ONCLICK_PRE = [=[-- AB:OnClick_Pre
+		self:SetAttribute("useOnKeyDown", not not down)
 		local paID = tonumber(button)
 		local slot = paSlot[paID]
 		local at = actInfo[slot]
@@ -234,38 +235,37 @@ core:SetAttribute("GetCollectionContent", [[-- AB:GetCollectionContent(slot)
 core:SetAttribute("UseAction", [[-- AB:UseAction(slot[, "cndLock"])
 -- re.paNextID, re.paSlot, re.paLock, re.paCount
 	local slot, cndLock = ...
-	local at, paID, at1 = actInfo[slot], paNextID
+	local at = actInfo[slot]
 	if not at then return "" end
-	local at1, execIdMonitor = at[1], true
-	if at1 == "macrotext" then
+	if at[1] == "macrotext" then
 		return at[2], false
-	else
-		paNextID, paCount = (paNextID % 1e9) + 1, paCount + 1
-		cndLock = type(cndLock) == "string" and cndLock or nil
-		paLock[paID], paSlot[paID] = cndLock, slot
 	end
-	if at1 == "recall" then
+	cndLock = type(cndLock) == "string" and cndLock or nil
+	if at[1] == "recall" then
+		local previous
 		if cndLock then
-			paLock[paID] = KR:GetAttribute("cndLock") or false
-			KR:SetAttribute("cndLock", cndLock or nil)
+			previous = KR:GetAttribute("cndLock")
+			KR:SetAttribute("cndLock", cndLock)
 		end
 		local m, notifyKey = at[2]:RunAttribute(select(3, unpack(at)))
 		if notifyKey then
 			pendingNotify[nextNotifyId], notifyKey, nextNotifyId = newtable(notifyKey, at[2]), nextNotifyId, (nextNotifyId % 2^24) + 1
 		end
 		if cndLock then
-			KR:SetAttribute("cndLock", paLock[paID] or nil)
-			paCount, paLock[paID], paSlot[paID] = paCount - 1, nil, nil
+			KR:SetAttribute("cndLock", previous)
 		end
 		return type(m) == "string" and m ~= "" and m or nil, false, notifyKey
 	end
+	local paID = paNextID
+	paNextID, paCount = (paNextID % 1e9) + 1, paCount + 1
+	paLock[paID], paSlot[paID] = cndLock, slot
 	local _, name = next(idle)
 	return ("/click %s %d 1"):format(name, paID), true
 ]])
 core:SetAttribute("NotifyPostUse", [[-- AB:NotifyPostUse("token")
 	local ni = pendingNotify[...]
 	pendingNotify[... or 0] = nil
-	if ni[1] then
+	if ni and ni[1] then
 		ni[2]:RunAttribute("OnNotifyPostUse", ni[1])
 	end
 ]])
@@ -294,15 +294,19 @@ do
 	local function packcall(pack)
 		return pack[1](unpack(pack, 3, pack[2])) and false
 	end
-	function EV:PLAYER_REGEN_ENABLED()
+	local function flush()
 		local i = 1
 		while i < qn do
 			i, q[i] = i + 1, securecall(packcall, q[i]) or nil
 		end
 		qn = 1
 	end
+	T.OnStart(flush)
 	local function pack(f, ...)
 		qn, q[qn] = qn + 1, {f, 2 + select("#", ...), ...}
+		if qn == 2 and T.Core.active then
+			T.Core:AfterCombat("actions", flush)
+		end
 	end
 	function UnlockedCall(f, ...)
 		return ((InCombatLockdown() or qn > 1) and pack or securecall)(f, ...)

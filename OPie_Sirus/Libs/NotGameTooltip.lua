@@ -47,7 +47,7 @@ do
 end
 
 do
-	local EV = T.Evie
+
 	local adopted, pending = setmetatable({}, {
 		__mode = "k"
 	}), {}
@@ -91,17 +91,25 @@ do
 			flush()
 		end
 	end
-	local retriesLeft = 10
+	local retriesLeft
 	local function retry()
 		retriesLeft = retriesLeft - 1
-		if flush() or retriesLeft <= 0 then
-			return
-		end
-		EV.After(1, retry)
+		if not flush() and retriesLeft > 0 then T.Core:Timer("tooltip-skin", 1, retry) end
 	end
-	function EV.PLAYER_LOGIN()
-		EV.After(0, retry)
-		return "remove"
+	local function tryElvUI()
+		if _G.ElvUI and #pending > 0 then
+			retriesLeft = 10
+			T.Core:NextFrame("tooltip-skin", retry)
+		end
+	end
+	T.OnStart(tryElvUI)
+	if not _G.ElvUI and GetAddOnInfo("ElvUI") then
+		T.On("ADDON_LOADED", function(_, name)
+			if name == "ElvUI" then
+				tryElvUI()
+				return "remove"
+			end
+		end)
 	end
 	T.UseSharedTooltipSkin(tip)
 end

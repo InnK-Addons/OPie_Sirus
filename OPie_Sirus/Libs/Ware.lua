@@ -37,7 +37,7 @@ local refKey = setmetatable({}, weakKeys_mt)
 local rtHandle = setmetatable({}, {
 	__mode = "kv"
 })
-local newEnvHandle, SetAttribute, SetAttributeNoHandler
+local newEnvHandle, SetAttribute
 do
 	local INIT_SNIPPET = [=[--Ware_Init
 		__WARE = newtable()
@@ -49,7 +49,7 @@ do
 		if t then
 			t[value] = self:GetAttribute("val")
 		elseif name == "set" or name == "new" or name == "ref" then
-			W[value][self:GetAttribute("key")] = name == "new" and newtable() or name == "ref" and W._ref or self:GetAttribute("val")
+			W[value][self:GetAttribute("frameref-key")] = name == "new" and newtable() or name == "ref" and W._ref or self:GetAttribute("frameref-val")
 		elseif name == "idx" then
 			W._ref = value == nil and W or W._ref[value]
 		elseif name == W._nextWAN then
@@ -96,7 +96,7 @@ do
 		SecureHandlerWrapScript(delegate, "OnAttributeChanged", owner, OAC_SNIPPET)
 		rtHandle[env], handleRT[h] = h, env
 		if not SetAttribute then
-			SetAttribute, SetAttributeNoHandler = delegate.SetAttribute, delegate.SetAttributeNoHandler or delegate.SetAttribute
+			SetAttribute = delegate.SetAttribute
 		end
 		hi[1], hi[2] = delegate, env.__WARE
 		setmetatable(hi, nil)
@@ -187,26 +187,30 @@ local function emplaceReference(h)
 end
 local keepWAN
 do
-	local liveWAN, wanHandle, pending = {}, setmetatable({}, {__mode = "v"}), 0
+	local liveWAN, wanHandle, pending, weakValues = {}, {}, 0, {__mode = "v"}
 	local function sweep()
 		if InCombatLockdown() then
+			if T.Core.active then T.Core:AfterCombat("ware-cleanup", sweep) end
 			return
 		end
-		for wan, delegate in pairs(liveWAN) do
-			if wanHandle[wan] == nil then
-				liveWAN[wan] = nil
-				SetAttribute(delegate, "clr", wan)
-				SetAttributeNoHandler(delegate, wan, nil)
+		for delegate, names in pairs(liveWAN) do
+			local handles = wanHandle[delegate]
+			for wan in pairs(names) do
+				if handles[wan] == nil then
+					names[wan] = nil
+					SetAttribute(delegate, "clr", wan)
+					SetAttribute(delegate, wan, nil)
+				end
 			end
 		end
 		pending = 0
 	end
-	local f = CreateFrame("Frame")
-	f:RegisterEvent("PLAYER_REGEN_ENABLED")
-	f:Hide()
-	f:SetScript("OnEvent", sweep)
+	T.On("PLAYER_REGEN_ENABLED", sweep)
 	function keepWAN(h, wan, delegate)
-		liveWAN[wan], wanHandle[wan], pending = delegate, h, pending + 1
+		if not liveWAN[delegate] then
+			liveWAN[delegate], wanHandle[delegate] = {}, setmetatable({}, weakValues)
+		end
+		liveWAN[delegate][wan], wanHandle[delegate][wan], pending = true, h, pending + 1
 		if pending >= 64 then
 			sweep()
 		end
@@ -240,6 +244,13 @@ local function adjustType(v, h, isValue)
 		tv = "frameref"
 	end
 	return v, tv
+end
+local function setReference(delegate, key, value, kind)
+	if kind == "frameref" then
+		SecureHandlerSetFrameRef(delegate, key, GetFrameHandleFrame(value))
+	else
+		SetAttribute(delegate, "frameref-" .. key, value)
+	end
 end
 local function newtable(h, k, ...)
 	local t
@@ -276,7 +287,7 @@ local function unpack_ij(t, i, j)
 	end
 end
 local function cleanupExec(delegate, ...)
-	SetAttributeNoHandler(delegate, "frameref-other", nil)
+	SetAttribute(delegate, "frameref-other", nil)
 	SetAttribute(delegate, "exe", nil)
 	return ...
 end
@@ -285,12 +296,14 @@ local function execFor(hw, other, body, ...)
 	local delegate, n = hi[1], select("#", ...)
 	for i = 1, n, 3 do
 		local a, b, c = select(i, ...)
-		SetAttributeNoHandler(delegate, "a" .. i, a)
-		b = i < n and SetAttributeNoHandler(delegate, "a" .. i + 1, b)
-		c = i + 1 < n and SetAttributeNoHandler(delegate, "a" .. i + 2, c)
+		SetAttribute(delegate, "a" .. i, a)
+		b = i < n and SetAttribute(delegate, "a" .. i + 1, b)
+		c = i + 1 < n and SetAttribute(delegate, "a" .. i + 2, c)
 	end
-	SetAttributeNoHandler(delegate, "n", n)
-	SetAttributeNoHandler(delegate, "frameref-other", other and adjustType(other, hi[3]))
+	SetAttribute(delegate, "n", n)
+	if other then
+		setReference(delegate, "other", adjustType(other, hi[3]))
+	end
 	SetAttribute(delegate, "exe", body)
 	local r = hi[2]._x
 	return cleanupExec(delegate, unpack_ij(r, 1, r[0] or 0))
@@ -323,14 +336,14 @@ function hmeta:__newindex(k, v)
 		if isRef and not emplaceReference(v) then
 			return error("lost value handle", 2)
 		elseif not (isRef or isNewt) then
-			SetAttributeNoHandler(delegate, "val", v)
+			setReference(delegate, "val", v, tv)
 		end
-		SetAttributeNoHandler(delegate, "key", k)
+		setReference(delegate, "key", k, tk)
 		SetAttribute(delegate, isNewt and "new" or isRef and "ref" or "set", wan)
 	elseif v ~= nil and not simpleTypes[tv] then
 		return error("invalid value type: " .. tv, 2)
 	else
-		SetAttributeNoHandler(delegate, "val", v)
+		SetAttribute(delegate, "val", v)
 		SetAttribute(delegate, wan, k)
 	end
 end

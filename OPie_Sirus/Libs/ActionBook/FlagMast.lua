@@ -3,9 +3,9 @@ if T.SkipLocalActionBook then
 	return
 end
 
-local EV, WR, AB, KR, RW = T.Evie, T.Ware, T.ActionBook:compatible(2, 36), T.ActionBook:compatible("Kindred", 1, 22),
+local WR, AB, KR, RW = T.Ware, T.ActionBook:compatible(2, 36), T.ActionBook:compatible("Kindred", 1, 22),
 	T.ActionBook:compatible("Rewire", 1, 31)
-assert(EV and WR and AB and KR and RW and 1, "Incompatible library bundle")
+assert(WR and AB and KR and RW and 1, "Incompatible library bundle")
 
 local FM, core = {}, CreateFrame("Frame", nil, nil, "SecureHandlerBaseTemplate")
 local cenvW, cenv = WR.GetRestrictedEnvironment(core)
@@ -143,20 +143,21 @@ do
 	end
 end
 
-local ownDumpCommand, ownDumpKey
+local ownDumpCommand
 do
-	local suf = 1
-	repeat
-		ownDumpKey, suf = "ABFM_DUMP_FLAG_" .. suf .. "X", suf + 1
-	until SlashCmdList[ownDumpKey] == nil
-	ownDumpCommand = "/dumpflag" .. (suf - 1)
-	_G["SLASH_" .. ownDumpKey .. "1"], _G["SLASH_" .. ownDumpKey .. "2"] = "/dumpflag", ownDumpCommand
-	SlashCmdList[ownDumpKey] = function(msg)
-		local cv = KR:EvaluateCmdOptions(msg)
-		if cv then
-			dumpFlags(cv)
-		end
+	local suffix = 0
+	while SlashCmdList["ABFM_DUMP_FLAG_" .. (suffix + 1) .. "X"] or SlashCmdList["INNKFW_DUMPFLAG" .. suffix] do
+		suffix = suffix + 1
 	end
+	ownDumpCommand = "/dumpflag" .. suffix
+	local function dispatch(msg)
+		local cv = KR:EvaluateCmdOptions(msg)
+		if cv then dumpFlags(cv) end
+	end
+	T.OnStart(function(m)
+		m:Slash("dumpflag", dispatch)
+		m:Slash(ownDumpCommand:sub(2), dispatch)
+	end)
 end
 
 local pendingRestoreState, DoRestoreState = nil
@@ -208,14 +209,9 @@ function FM:RestoreState(state)
 	if type(state) == "table" and pendingRestoreState == nil and
 		(type(state.flags) == "table" or type(state.revars) == "table") then
 		pendingRestoreState = state
-		if InCombatLockdown() then
-			EV.PLAYER_REGEN_ENABLED = function()
-				DoRestoreState(pendingRestoreState)
-				return "remove"
-			end
-		else
-			DoRestoreState(state)
-		end
+		T.Core:AfterCombat("flags", function()
+			DoRestoreState(pendingRestoreState)
+		end)
 	end
 end
 function FM:GetFlagDumpCommand()

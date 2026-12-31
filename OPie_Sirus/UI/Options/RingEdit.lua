@@ -1,20 +1,20 @@
 local api, _, T = {}, ...
 local PC, RK, ORI, L, config = T.OPieCore, T.RingKeeper, OPie.UI, T.L, T.config
 local GFX = ([[Interface\AddOns\%s\gfx\]]):format((...))
-local AB, EV, TS, XU = T.ActionBook:compatible(2, 23), T.Evie, T.TenSettings, T.exUI
+local AB, TS, XU = T.ActionBook:compatible(2, 23), T.TenSettings, T.exUI
 local GameTooltip = T.NotGameTooltip or GameTooltip
 local UnitFullName = T.compat.UnitFullName
-assert(PC and RK and ORI and AB and EV and TS and XU and L and 1, 'Incompatible library bundle')
+assert(PC and RK and ORI and AB and TS and XU and L and 1, 'Incompatible library bundle')
 local pickerPrefs, rankFilter = PC:RegisterPVar("PickerPrefs", {}), T.SpellRankFilter or {
 	maxOnly = true
 }
 
 local FULLNAME, SHORTNAME
 do
-	function EV.PLAYER_LOGIN()
+	T.OnStart(function()
 		local name, realm = UnitFullName("player")
 		FULLNAME, SHORTNAME = name .. "-" .. realm, name
-	end
+	end)
 end
 
 local function prepEditBoxCancel(self)
@@ -76,7 +76,6 @@ end
 local function createIconButton(name, parent, id, skipSlotDecorations)
 	local f = CreateFrame("CheckButton", name, parent, nil, id or 0)
 	f:SetSize(32, 32)
-	f:SetNormalTexture("")
 	f:SetHighlightTexture(WHITE)
 	f:GetHighlightTexture():SetVertexColor(1, 1, 1, 0.14)
 	f:SetCheckedTexture(WHITE)
@@ -1064,8 +1063,8 @@ do
 	end
 	do
 		local GROUPS = {{"Состояние",
-						 {{"combat", "В бою", "Фрагмент виден, только пока вы в бою."},
-						  {"nocombat", "Вне боя", "Фрагмент скрыт в бою."},
+						 {{"combat", "В бою", "Сектор виден только в бою."},
+						  {"nocombat", "Вне боя", "Сектор скрыт в бою."},
 						  {"mounted", "Верхом", "Вы на транспортном средстве."},
 						  {"swimming", "В воде", "Вы плывёте."},
 						  {"flying", "В полёте", "Вы летите на транспорте."},
@@ -1446,7 +1445,7 @@ do
 			aname =
 				aname:match("|") and aname:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):lower() or
 					aname:lower()
-			return not not aname:match(q)
+			return aname:find(q, 1, true) ~= nil
 		end
 		function performSearch(query, inCurrentCategory)
 			searchCat = selectedCategory
@@ -1571,7 +1570,6 @@ do
 	newSlice.desc:SetHeight(26)
 	newSlice.desc:SetJustifyV("TOP")
 	newSlice.desc:SetJustifyH("CENTER")
-	newSlice.desc:SetText(L "Select an action by double clicking.")
 
 	newSlice.close = TS:StyleCloseButton(CreateFrame("Button", nil, newSlice, "UIPanelCloseButton"))
 	newSlice.close:SetPoint("TOPRIGHT", -2, -2)
@@ -1775,6 +1773,8 @@ do
 	local ABILITIES_CATEGORY = T.ActionBook.L "Abilities"
 	function selectCategory(id)
 		selectedCategoryId, selectedCategory = id, id == -1 and searchCat or AB:GetCategoryContents(id)
+		newSlice.desc:SetText(#selectedCategory > 0 and L "Select an action by double clicking." or
+			id == -1 and L "No matching actions" or L "No actions available")
 		newSlice.maxRankOnly:SetShown(id ~= -1 and AB:GetCategoryInfo(id) == ABILITIES_CATEGORY)
 		if id ~= -1 then
 			newSlice.search:SetText("")
@@ -2182,14 +2182,11 @@ function sliceDetail.skipSpecs:GetValue()
 end
 local specCount, specName
 do
-	local GetGroupNote = C_Talent and C_Talent.GetTalentGroupNote
 	function specCount()
-		local n = T.compat.IsSpecInfoReady() and (C_Talent and C_Talent.GetNumTalentGroups and C_Talent.GetNumTalentGroups() or
-					  GetNumTalentGroups and GetNumTalentGroups()) or 1
-		return n and n > 0 and n or 1
+		return T.compat.IsSpecInfoReady() and math.max(1, C_Talent.GetNumTalentGroups() or 1) or 1
 	end
 	function specName(i)
-		local note = GetGroupNote and GetGroupNote(i)
+		local note = C_Talent.GetTalentGroupNote(i)
 		if type(note) == "string" and note:match("%S") then
 			return i .. ". " .. note
 		end
@@ -2710,5 +2707,4 @@ panel:SetScript("OnShow", config.checkSVState)
 function T.ShowCustomRingsPanel()
 	panel:OpenPanel()
 end
-SLASH_OPIE_CUSTOM_RINGS1, SlashCmdList.OPIE_CUSTOM_RINGS = "/rk", T.ShowCustomRingsPanel
-T.AddSlashSuffix(SlashCmdList.OPIE_CUSTOM_RINGS, "c", "cr", "custom", "rings")
+T.AddSlashSuffix(T.ShowCustomRingsPanel, "c", "cr", "custom", "rings")

@@ -1,5 +1,5 @@
 local _, T = ...
-local L, EV, TS, XU, PC, config, frame = T.L, T.Evie, T.TenSettings, T.exUI, T.OPieCore, T.config, nil
+local L, TS, XU, PC, config, frame = T.L, T.TenSettings, T.exUI, T.OPieCore, T.config, nil
 local GFX = ([[Interface\AddOns\%s\gfx\]]):format((...))
 local GameTooltip = T.NotGameTooltip or GameTooltip
 
@@ -822,9 +822,6 @@ do -- OPC_Profile:initialize
 			return v, dup(n - 1, v)
 		end
 	end
-	local function prependCount(...)
-		return select("#", ...), ...
-	end
 	local function CallDeleteProfile(msg, ...)
 		if msg == "archive-unwind" then
 			config.undo:saveSpecProfiles()
@@ -867,13 +864,14 @@ do -- OPC_Profile:initialize
 		PC:SetSpecProfiles(dup(select("#", PC:GetSpecProfiles()), curProfile))
 	end
 	function OPC_Profile:initialize()
-		local hasPartialSpecProfiles, ns, p1, p2, p3, p4, plist = false, prependCount(PC:GetSpecProfiles())
-		curProfile, plist, ns = PC:GetCurrentProfile(), PC:GetAllProfiles(), ns > 1 and ns or 0
+		local specs, hasPartialSpecProfiles, plist = {PC:GetSpecProfiles()}, false, PC:GetAllProfiles()
+		local ns = #specs > 1 and #specs or 0
+		curProfile = PC:GetCurrentProfile()
 		for k = 1, #plist do
 			local ident = plist[k]
 			local name, suf, ni = OPC_Profile_FormatName(ident), "", 0
 			for i = 1, ns do
-				if ident == select(i, p1, p2, p3, p4) then
+				if ident == specs[i] then
 					ni, suf = ni + 1, suf .. " |cffff99ff[" .. i .. "]|r"
 				end
 			end
@@ -1025,11 +1023,11 @@ frame:SetScript("OnHide", function()
 	end
 end)
 
-function EV:OPIE_PROFILE_SWITCHED(_new, _old)
+T.OnProfileChanged(function(_, _new, _old)
 	if frame:IsVisible() then
 		frame.refresh()
 	end
-end
+end)
 
 function T.ShowOPieOptionsPanel(ringKey)
 	frame:OpenPanel()

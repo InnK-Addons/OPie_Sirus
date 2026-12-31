@@ -1,51 +1,31 @@
 local _, T = ...
 
 local AB = assert(T.ActionBook:compatible(2, 36), "A compatible version of ActionBook is required")
-local EV, L = T.Evie, T.L
+local L = T.L
 
-local LDB
-local function checkLDB()
-	LDB = LibStub and LibStub:GetLibrary("LibDataBroker-1.1", true)
-	LDB = LDB and LDB.DataObjectIterator and LDB or nil
-end
-local function registerSelf()
-	if not LDB.NewDataObject or LDB:GetDataObjectByName("OPie") then
-		return
-	end
-	LDB:NewDataObject("OPie", {
-		type = "launcher",
-		label = "OPie",
-		icon = "Interface\\Icons\\INV_Misc_Wrench_01",
-		OnClick = function(_, button)
-			if button ~= "RightButton" then
-				OPie_OpenSettings()
-			end
-		end,
-		OnTooltipShow = function(tip)
-			tip:AddLine("OPie")
-			tip:AddLine(L "Left click: Open settings", 1, 1, 1)
-		end
-	})
-end
+local LDB, DBI = LibStub("LibDataBroker-1.1"), LibStub("LibDBIcon-1.0")
 
 do -- action handler
 	local nameMap = {}
-	local function call(obj, btn)
-		obj:OnClick(btn)
+	local function call(name, btn)
+		local obj = LDB:GetDataObjectByName(name)
+		if obj and type(obj.OnClick) == "function" then
+			obj.OnClick(DBI:GetMinimapButton(name) or obj, btn)
+		end
 	end
 	local function describeBroker(name)
-		local obj = (LDB or checkLDB() or LDB) and LDB:GetDataObjectByName(name)
+		local obj = LDB:GetDataObjectByName(name)
 		return "Launcher", obj and obj.label or name, obj and obj.icon or "Interface/Icons/INV_Misc_QuestionMark", obj
 	end
 	local function brokerHint(obj)
 		if not obj then
 			return
 		end
-		return true, 0, obj.icon, obj.label or obj.text, 0, 0, 0, obj.OnTooltipShow, obj, obj
+		return type(obj.OnClick) == "function", 0, obj.icon, obj.label or obj.text, 0, 0, 0, obj.OnTooltipShow, obj, obj
 	end
 	local function createBroker(name, flags)
 		local rightClick = flags == 8
-		if type(name) ~= "string" or not (LDB or checkLDB() or LDB) then
+		if type(name) ~= "string" then
 			return
 		end
 		local pname = name .. "#" .. (rightClick and "R" or "L")
@@ -54,7 +34,7 @@ do -- action handler
 			if not obj then
 				return
 			end
-			nameMap[pname] = AB:CreateActionSlot(brokerHint, obj, "func", call, obj,
+			nameMap[pname] = AB:CreateActionSlot(brokerHint, obj, "func", call, name,
 				rightClick and "RightButton" or "LeftButton")
 		end
 		return nameMap[pname]
@@ -84,14 +64,13 @@ do -- category
 			AB:NotifyObservers("opie.databroker.launcher")
 		end
 	end
-	function EV.ADDON_LOADED()
-		if LDB or checkLDB() or LDB then
-			LDB.RegisterCallback("opie.databroker.launcher", "LibDataBroker_DataObjectCreated", onRegister)
-			registerSelf()
-			onRegister()
-			return "remove"
-		end
-	end
+	T.OnStart(function(m)
+		LDB.RegisterCallback("opie.databroker.launcher", "LibDataBroker_DataObjectCreated", onRegister)
+		m:OnRelease(function()
+			LDB.UnregisterCallback("opie.databroker.launcher", "LibDataBroker_DataObjectCreated")
+		end)
+		onRegister()
+	end)
 end
 AB.CreateSimpleEditorPanel("opie.databroker.launcher", {
 	"clickUsingRightButton",
